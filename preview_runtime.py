@@ -1,0 +1,33 @@
+"""Machine-local defaults for the loopback cutout server."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def load_preview_defaults(model_dir):
+    """Return argparse defaults; explicit command-line options still win."""
+    model_dir = Path(model_dir)
+    config_path = model_dir / "preview.local.json"
+    defaults = {}
+    if config_path.is_file():
+        try:
+            values = json.loads(config_path.read_text(encoding="utf-8-sig"))
+            if not isinstance(values, dict):
+                raise ValueError("需要一个 JSON 对象")
+        except (OSError, ValueError) as exc:
+            print(f"无法读取本机抠图配置 {config_path}: {exc}", file=sys.stderr)
+            values = {}
+        for name in ("model", "portrait_model", "vitmatte_python"):
+            value = values.get(name)
+            if not isinstance(value, str) or not value.strip():
+                continue
+            path = model_dir / Path(value).expanduser()
+            if not path.is_file():
+                print(f"本机抠图配置 {name} 的文件不存在: {path}", file=sys.stderr)
+                continue
+            defaults[name] = str(path) if name == "vitmatte_python" else path
+    if python := os.environ.get("CUTOUT_VITMATTE_PYTHON", "").strip():
+        defaults["vitmatte_python"] = python
+    return defaults

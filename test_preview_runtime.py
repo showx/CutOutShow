@@ -1,0 +1,47 @@
+import argparse
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from preview_runtime import load_preview_defaults
+
+
+class PreviewRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.models = Path(tmp.name)
+        self.config = self.models / "preview.local.json"
+        self.env = patch.dict("os.environ", {"CUTOUT_VITMATTE_PYTHON": ""})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_no_config_keeps_portable_defaults(self):
+        self.assertEqual(load_preview_defaults(self.models), {})
+
+    def test_paths_are_relative_to_models_and_cli_overrides_environment(self):
+        model = self.models / "general-lite.onnx"
+        python = self.models / "worker python.exe"
+        model.touch()
+        python.touch()
+        self.config.write_text(json.dumps({"portrait_model": model.name, "vitmatte_python": str(python)}))
+        self.assertEqual(load_preview_defaults(self.models), {"portrait_model": model, "vitmatte_python": str(python)})
+        with patch.dict("os.environ", {"CUTOUT_VITMATTE_PYTHON": "environment-python"}):
+            parser = argparse.ArgumentParser()
+            parser.add_argument("--vitmatte-python")
+            parser.set_defaults(**load_preview_defaults(self.models))
+            self.assertEqual(parser.parse_args([]).vitmatte_python, "environment-python")
+            self.assertEqual(parser.parse_args(["--vitmatte-python", "cli-python"]).vitmatte_python, "cli-python")
+
+    def test_missing_optional_path_or_malformed_file_keeps_other_modes_available(self):
+        model = self.models / "hr.onnx"
+        model.touch()
+        self.config.write_text(json.dumps({"model": model.name, "vitmatte_python": "missing/worker"}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(load_preview_defaults(self.models), {"model": model})
+            self.config.write_text("[")
+            self.assertEqual(load_preview_defaults(self.models), {})
