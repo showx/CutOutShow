@@ -1,11 +1,11 @@
 """Fast photographic portrait matting using the local MODNet ONNX weights."""
 
-import os
 from threading import Lock
 
 import numpy as np
 from PIL import Image, ImageChops, ImageFilter, ImageOps
 
+from model_cpu import session_options
 from portrait import _model_input
 
 
@@ -74,9 +74,7 @@ class ModNet:
                 try:
                     import onnxruntime as ort
 
-                    options = ort.SessionOptions()
-                    options.intra_op_num_threads = min(4, os.cpu_count() or 1)
-                    options.inter_op_num_threads = 1
+                    options = session_options()
                     self._session = ort.InferenceSession(
                         str(self.model_path), options, providers=["CPUExecutionProvider"]
                     )

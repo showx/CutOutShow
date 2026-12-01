@@ -6,6 +6,7 @@ import json
 from PIL import Image, ImageChops, UnidentifiedImageError
 
 from glow_cli import read_source_image
+from image_limits import check_source_size
 from interactive_sam import box_pixel_bounds
 
 
@@ -65,6 +66,8 @@ def compose_request(stream, length, lookup_source):
         source = read_source_image(read_part(source_size)) if source_size else lookup_source(header.get("id"))
         if source is None:
             raise SamSourceExpired("原图缓存已更新")
+        if not source_size:
+            check_source_size(source.size)
         base = source if kind == "source" else None
         if kind == "file":
             base = read_source_image(read_part(base_size))

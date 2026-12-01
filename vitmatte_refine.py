@@ -16,6 +16,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 if __name__ == "__main__":
     # Embedded Python distributions may omit the script's own directory.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model_cpu
 from material import validate_material_regions
 
 
@@ -218,7 +219,9 @@ class ViTMatteWorker:
         if self._proc is not None and self._proc.poll() is None:
             return
         self._stop()
-        proc = subprocess.Popen([self.python, "-B", "-u", str(Path(__file__).resolve()), "--worker", self.model_dir],
+        command = [self.python, "-B", "-u", str(Path(__file__).resolve()), "--worker", self.model_dir,
+                   "--cpu-threads", str(model_cpu.cpu_threads)]
+        proc = subprocess.Popen(command,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 text=True, encoding="utf-8", env=_offline_env(),
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -282,9 +285,10 @@ class ViTMatteWorker:
 def serve(model_dir):
     try:
         import torch
+        torch.set_num_threads(model_cpu.cpu_threads)
+        torch.set_num_interop_threads(1)
         from transformers import VitMatteForImageMatting, VitMatteImageProcessor
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        torch.set_num_threads(min(4, os.cpu_count() or 1))
         processor = VitMatteImageProcessor.from_pretrained(model_dir, local_files_only=True)
         model = VitMatteForImageMatting.from_pretrained(model_dir, local_files_only=True).eval()
         try:
@@ -326,4 +330,7 @@ def serve(model_dir):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker", required=True)
-    serve(parser.parse_args().worker)
+    parser.add_argument("--cpu-threads", type=int, default=model_cpu.default_cpu_threads())
+    args = parser.parse_args()
+    model_cpu.configure_cpu_threads(args.cpu_threads)
+    serve(args.worker)

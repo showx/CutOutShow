@@ -1,0 +1,47 @@
+name: Container CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Test browser workspaces and ZIP downloads
+        run: |
+          npm ci
+          npm test
+          python3 -m unittest test_batch_zip
+      - name: Build local image
+        run: docker build -t cutout-show:ci .
+      - name: Run Python tests with container dependencies
+        run: |
+          mkdir "$RUNNER_TEMP/cutout-tests"
+          cp test_*.py "$RUNNER_TEMP/cutout-tests/"
+          docker run --rm --entrypoint python -v "$RUNNER_TEMP/cutout-tests:/tests:ro" cutout-show:ci \
+            -m unittest discover -s /tests
+      - name: Verify service under CPU and memory quotas
+        run: python3 scripts/smoke_container.py cutout-show:ci
+      - name: Package verified image
+        run: docker save cutout-show:ci | gzip > "$RUNNER_TEMP/cutout-show-linux-amd64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cutout-show-linux-amd64
+          path: ${{ runner.temp }}/cutout-show-linux-amd64.tar.gz
+          compression-level: 0
+          if-no-files-found: error

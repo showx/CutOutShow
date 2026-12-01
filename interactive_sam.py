@@ -1,12 +1,13 @@
 """Point-and-box EfficientSAM uses a reusable full-image encoding per import."""
 
 import math
-import os
 import threading
 from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
+
+from model_cpu import session_options
 
 
 @dataclass(frozen=True)
@@ -66,9 +67,7 @@ class EfficientSam:
                 try:
                     import onnxruntime as ort
 
-                    options = ort.SessionOptions()
-                    options.intra_op_num_threads = min(4, os.cpu_count() or 1)
-                    options.inter_op_num_threads = 1
+                    options = session_options()
                     self._sessions = tuple(
                         ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
                         for path in (self.encoder_path, self.decoder_path)

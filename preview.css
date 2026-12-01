@@ -63,6 +63,9 @@ h2, h3 { font-size: 14px; font-weight: 600; line-height: 1.45 }
 #historySaveWarning { padding: 9px 24px; background: #382e20; color: #f2ce9b; overflow-wrap: anywhere }
 #historyWorkspace { width: min(1272px, 100%); margin: auto; padding: clamp(18px, 3vw, 44px) }
 .history-heading h2 { font-size: 20px }
+.workspace-heading-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px }
+.workspace-heading-row label { display: flex; align-items: center; gap: 8px; color: var(--quiet); font-size: 13px }
+#historyInfo:not(:empty) { padding: 0 12px 12px; color: var(--quiet); font-size: 13px; overflow-wrap: anywhere }
 .history-heading p, #historyStatus { margin-top: 6px; color: var(--quiet); font-size: 13px }
 #historyStatus { margin: 18px 0 10px }
 .history-columns { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 16px; align-items: start }
@@ -113,16 +116,16 @@ h2, h3 { font-size: 14px; font-weight: 600; line-height: 1.45 }
   padding: clamp(16px, 2.1vw, 28px);
 }
 .batch-queue > h2 { margin-bottom: 18px }
-#batchAdd {
+:is(#batchAdd, #upscaleAdd) {
   display: flex; flex-direction: column; width: 100%; min-height: 178px; gap: 8px; padding: 18px;
   border: 1px dashed #618374; border-radius: 8px; color: #dbf3e7; background-color: #202b26;
   background-image: radial-gradient(#ffffff0c 1px, transparent 1px); background-size: 12px 12px;
 }
-#batchAdd:not(:disabled):hover { background-color: #283a30; border-color: var(--mint) }
-#batchAdd .icon { width: 26px; height: 26px; color: var(--mint); stroke-width: 1.5 }
-#batchAdd strong { font-size: 15px; font-weight: 600 }
-#batchAdd small { color: #b0c0b8 }
-#batchAdd:disabled { color: #b5c1bc; background-color: #262c29; border-color: #48584f }
+:is(#batchAdd, #upscaleAdd):not(:disabled):hover { background-color: #283a30; border-color: var(--mint) }
+:is(#batchAdd, #upscaleAdd) .icon { width: 26px; height: 26px; color: var(--mint); stroke-width: 1.5 }
+:is(#batchAdd, #upscaleAdd) strong { font-size: 15px; font-weight: 600 }
+:is(#batchAdd, #upscaleAdd) small { color: #b0c0b8 }
+:is(#batchAdd, #upscaleAdd):disabled { color: #b5c1bc; background-color: #262c29; border-color: #48584f }
 .batch-summary, .batch-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
 .batch-summary { justify-content: space-between; min-height: 45px; margin-top: 8px; font-size: 13px; color: #b9c5c8 }
 #batchList { list-style: none; margin: 0; padding: 0; max-height: max(300px, 45dvh); overflow: auto; scrollbar-width: thin }
@@ -144,8 +147,8 @@ h2, h3 { font-size: 14px; font-weight: 600; line-height: 1.45 }
 .button.export:hover, button.primary:not(:disabled):hover { background: #b6f2d9; border-color: #c8f9e4 }
 .primary:disabled { color: #c4d5ce; background: #425a50; border-color: #4b6158 }
 .file-actions .export-placeholder { background: #303936; color: #91a79d; border-color: #48564e }
-#save:not([hidden]) + .export-placeholder { display: none }
-#controls:disabled #save { display: none }
+#singleActions:not(:disabled) #save:not([hidden]) + .export-placeholder { display: none }
+#singleActions:disabled #save { display: none }
 .studio-layout { display: grid; grid-template-columns: 265px minmax(0, 1fr); min-height: calc(100dvh - 65px) }
 .settings { min-width: 0; background: var(--panel); border-right: 1px solid var(--line) }
 .sidebar-title { gap: 9px; height: 62px; padding: 0 20px; color: #dfe6e8 }
@@ -193,6 +196,44 @@ h2, h3 { font-size: 14px; font-weight: 600; line-height: 1.45 }
 .workspace { display: flex; flex-direction: column; min-width: 0; padding: 0 clamp(14px,1.6vw,28px) 0 }
 .workspace-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 62px }
 .workspace-tools h2 { gap: 8px; font-size: 15px }
+#upscaleWorkspace { width: min(1272px, 100%); margin-inline: auto; padding: clamp(18px, 3vw, 44px) }
+.upscale-heading { margin-bottom: 18px }
+.upscale-heading h2 { font-size: 20px }
+.upscale-heading p { margin-top: 5px; color: var(--quiet); font-size: 13px }
+.upscale-columns { display: grid; grid-template-columns: minmax(300px, .8fr) minmax(0, 1.2fr); align-items: start; gap: 16px }
+.upscale-queue { min-width: 0; padding: clamp(16px, 1.8vw, 24px); border: 1px solid var(--line); border-radius: 9px; background: var(--panel) }
+.upscale-queue-title, .upscale-setting, .upscale-actions { display: flex; align-items: center; gap: 8px }
+.upscale-queue-title, .upscale-setting { justify-content: space-between }
+.upscale-queue-title { min-height: 30px; margin-bottom: 12px }
+.upscale-queue-title h3 { font-size: 16px }
+#upscaleClear, #upscaleList :is(.upscale-download, .upscale-remove) { min-height: 30px; padding: 3px 8px; font-size: 12px }
+#upscaleClear, .upscale-remove { background: transparent }
+#upscaleAdd { min-height: 138px }
+.upscale-setting { margin-top: 16px; font-size: 13px; color: #c2cdce }
+.upscale-setting select { color: var(--text); max-width: 78% }
+.upscale-setting + .upscale-setting { margin-top: 8px }
+.upscale-actions { flex-wrap: wrap; margin-top: 12px }
+.upscale-actions .icon { width: 15px; height: 15px }
+#upscaleZip { margin-left: auto }
+#upscaleNotice:not(:empty), #upscaleSummary { margin-top: 15px; font-size: 13px; overflow-wrap: anywhere }
+#upscaleNotice { color: #e3c7a0 }
+#upscaleTiming { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 5px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums }
+#upscaleSummary { padding-top: 12px; border-top: 1px solid var(--line); color: #b9c5c8 }
+#upscaleList { list-style: none; margin: 0; padding: 0; max-height: max(250px, 45dvh); overflow-y: auto; scrollbar-width: thin }
+#upscaleList li { display: flex; gap: 6px; align-items: center; padding: 7px 3px; border-bottom: 1px solid var(--line) }
+#upscaleList .upscale-select { flex: 1 1 0; min-width: 0; display: grid; justify-content: stretch; gap: 2px; padding: 5px 8px; text-align: left; border-color: transparent; background: transparent }
+#upscaleList .upscale-select[aria-pressed=true] { background: #293b32; border-color: #456452 }
+#upscaleList strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550 }
+#upscaleList small { overflow-wrap: anywhere }
+#upscaleList [data-state=done] small { color: var(--mint) }
+#upscaleList [data-state=running] small { color: #a9d0e8 }
+#upscaleList :is([data-state=failed], [data-state=invalid], [data-state=limited]) small { color: #f0bf8d }
+.upscale-preview figcaption { min-height: 48px }
+.upscale-preview-stage { display: grid; place-items: center; height: clamp(250px, 55dvh, 620px); background: repeating-conic-gradient(#303437 0 25%, #3a3e42 0 50%) 0 0 / 20px 20px }
+.upscale-preview-stage:has(#upscalePreview[hidden]) { background: repeating-conic-gradient(#25292b 0 25%, #282c2f 0 50%) 0 0 / 20px 20px }
+#upscalePreview { display: block; width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: contain }
+#upscalePreviewEmpty { display: grid; justify-items: center; text-align: center; font-size: 13px; color: #bcc7cb }
+#upscalePreviewCaption:not(:empty) { padding: 9px 13px; overflow-wrap: anywhere; border-top: 1px solid var(--line); color: #c1ccce; font-size: 12px }
 .link-control { color: #b8c3c5; font-size: 12px; cursor: pointer; position: relative }
 .link-control input { position: absolute; inset: 0 auto 0 0; width: 28px; opacity: 0; margin: 0; cursor: pointer }
 .switch { width: 27px; height: 16px; border: 1px solid #596367; border-radius: 20px; background: #32383b; display: inline-flex; align-items: center; padding: 2px; pointer-events: none }
@@ -302,6 +343,10 @@ figure.expanded .inspection-tools { flex: none; margin: 0; padding: 8px 12px; ba
   .zoom-bar [data-action=actual] { margin-left: 0 }
 }
 @media (max-width: 760px) {
+  #upscaleWorkspace { padding: 18px 12px 28px }
+  .upscale-columns { grid-template-columns: minmax(0, 1fr) }
+  .upscale-preview-stage { height: clamp(200px, 42dvh, 400px) }
+  #upscaleList { max-height: 32dvh }
   #batchWorkspace { grid-template-columns: 1fr; gap: 20px; padding: 18px 12px 28px }
   #batchTypes > legend, .batch-queue > h2 { font-size: 17px; margin-bottom: 12px }
   .batch-type-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px }
@@ -347,15 +392,87 @@ figure.expanded .inspection-tools { flex: none; margin: 0; padding: 8px 12px; ba
 @media (prefers-reduced-motion: no-preference) {
   button, .button, .switch { transition: background-color 110ms, border-color 110ms }
 }
-@media (max-width: 620px) {
-  .appbar { height: auto; min-height: 56px; flex-wrap: wrap; padding-block: 8px }
-  .workspace-switch { margin-left: auto }
-  .workspace-switch button { padding-inline: 9px }
-  .file-actions { width: 100%; justify-content: flex-end }
+@media (max-width: 820px) {
+  .appbar { height: auto; min-height: 56px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 10px 12px }
+  .workspace-switch { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .workspace-switch button { min-width: 0; padding-inline: 3px }
+  #importName { display: none }
+  .file-actions { grid-column: 2; grid-row: 1; justify-self: end }
 }
 @media (max-width: 420px) {
+  .file-actions .icon { display: none }
   .batch-type-list { gap: 6px }
   .batch-type { gap: 6px; padding: 9px 8px }
   #batchList li { gap: 5px }
   #batchList .button, #batchList .batch-remove { padding-inline: 6px }
+}
+
+.account-entry {
+  flex: none; max-width: 175px; gap: 9px; padding: 4px 10px;
+  text-align: start; background: transparent; border-color: #47514d;
+}
+.account-entry .icon { width: 16px; height: 16px; color: var(--mint) }
+.account-entry > span { min-width: 0; display: grid; line-height: 1.35 }
+.account-entry small { font-size: 11px; color: #a9bab1 }
+.account-entry bdi { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.file-actions[hidden] + .account-entry { margin-left: auto }
+.account-stage {
+  min-height: 100svh; display: grid; grid-template-rows: auto 1fr; padding: 24px clamp(20px, 4vw, 64px) 54px;
+  background-color: var(--desk);
+  background-image: radial-gradient(ellipse at 50% 45%, #24382e9c, transparent 55%),
+    radial-gradient(#a2cfb716 .9px, transparent 1px);
+  background-size: auto, 14px 14px;
+}
+.account-stage.signed-in { display: contents }
+.account-stage.signed-in .account-brand { display: none }
+.account-brand { gap: 10px }
+.account-brand strong { font-size: 18px; letter-spacing: .02em }
+#accountDialog {
+  width: min(400px, calc(100% - 28px)); max-height: calc(100dvh - 28px); padding: 24px;
+  color: var(--text); background: var(--panel); border: 1px solid #505955; border-radius: 12px;
+  box-shadow: 0 16px 64px #0007; overflow-y: auto;
+}
+.account-stage:not(.signed-in) #accountDialog[open] {
+  position: static; width: min(100%, 422px); max-height: none; padding: clamp(22px, 4vw, 34px);
+  margin: clamp(32px, 6vh, 56px) auto; align-self: center;
+  border-color: #49554f; background: #222827;
+}
+.account-stage:not(.signed-in) .account-heading h2 { font-size: 25px; letter-spacing: .02em }
+#accountDialog::backdrop { background: #101514bb }
+.account-heading, .account-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.account-heading h2 { font-size: 20px }
+#accountClose { min-width: 34px; padding: 0; color: var(--quiet); background: transparent; border-color: transparent; font-size: 24px; line-height: 1 }
+#accountSummary { margin: 10px 0 18px; color: #c6cecb }
+#accountFields { display: grid; gap: 6px }
+#accountFields label { font-weight: 550 }
+#accountFields label:not(:first-child) { margin-top: 8px }
+#accountFields input {
+  width: 100%; padding: 9px 11px; font: inherit; color: var(--text); background: #191d1e;
+  border: 1px solid #525a57; border-radius: 6px;
+}
+#accountError:not(:empty) { margin-block: 12px; color: #ffc0a7; overflow-wrap: anywhere }
+.account-actions { margin-top: 22px }
+.account-actions > button { min-height: 38px }
+#accountSubmit { margin-inline-start: auto }
+.account-stage:not(.signed-in) .account-actions { flex-direction: column; align-items: stretch; gap: 6px }
+.account-stage:not(.signed-in) #accountSubmit { margin: 0; min-height: 41px }
+.account-stage:not(.signed-in) #accountSwitch { background: transparent; border-color: transparent; color: #b6dbca }
+.account-stage:not(.signed-in) #accountSwitch:hover { color: var(--mint); text-decoration: underline }
+@media (max-width: 1060px) {
+  .appbar {
+    height: auto; padding: 10px 12px; display: grid; align-items: center; gap: 8px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  #importName { display: none }
+  .appbar .workspace-switch { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .appbar .workspace-switch button { min-width: 0; padding-inline: 3px }
+  .appbar .file-actions { grid-column: 2; grid-row: 1; justify-self: end }
+  .account-entry { grid-column: 3; grid-row: 1; max-width: 140px; justify-self: end }
+}
+@media (max-width: 580px) {
+  .appbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
+  .account-entry { grid-column: 2; max-width: 100% }
+  .appbar .file-actions { grid-column: 1 / -1; grid-row: 3; justify-self: stretch; margin: 0 }
+  .appbar .file-actions > :is(button, a) { flex: 1 }
+  #accountFields input { font-size: 16px }
 }

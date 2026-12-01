@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!requirements.txt
+!/*.py
+test_*.py
+!preview.html
+!preview.css
+!static/
+!static/*.js

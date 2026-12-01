@@ -1,3 +1,5 @@
+import {workspaceFetch} from './workspaceFetch.js'
+
 const maxCachedPreviewBytes = 32 * 1024 * 1024
 
 async function openPng(blob) {
@@ -161,7 +163,7 @@ export function createSamPanel({state, display, commit, apply = commit, compose,
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!imageId) {
         message('正在用 EfficientSAM 分析原图…')
-        const upload = await fetch('/sam/image', {method:'POST', body:file,
+        const upload = await workspaceFetch('/sam/image', {method:'POST', body:file,
           headers:{'Content-Type':'application/octet-stream'}, signal:job.signal})
         if (!upload.ok) throw Error(await upload.text())
         const data = await upload.json()
@@ -170,7 +172,7 @@ export function createSamPanel({state, display, commit, apply = commit, compose,
       }
       const prompt = choice.points ? {points:choice.points, candidate:choice.index} : {box:choice.box}
       message(choice.points ? '正在识别点选对象…' : '正在识别框内对象…')
-      const response = await fetch(choice.points ? '/sam/points' : '/sam/box', {method:'POST',
+      const response = await workspaceFetch(choice.points ? '/sam/points' : '/sam/box', {method:'POST',
         headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:imageId,...prompt}), signal:job.signal})
       if (response.status === 410 && !attempt) { imageId = null; continue }
       if (!response.ok) throw Error(await response.text())

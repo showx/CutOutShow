@@ -18,6 +18,8 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
+from model_cpu import session_options
+
 
 def fail(message: str) -> None:
     print(message, file=sys.stderr)
@@ -140,9 +142,7 @@ def tile_positions(length: int, tile: int, overlap: int) -> list[int]:
 
 def open_subject_session(model_path):
     """Load the configured CPU model once per job."""
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = min(4, os.cpu_count() or 1)
-    options.inter_op_num_threads = 1
+    options = session_options()
     options.log_severity_level = 3
     options.enable_cpu_mem_arena = False
     options.enable_mem_pattern = False
@@ -234,9 +234,8 @@ def main() -> None:
         image.load()
     except Exception:
         fail("无法读取原图")
-    options = ort.SessionOptions()
+    options = session_options()
     options.log_severity_level = 3
-    options.inter_op_num_threads = 1
     if model_side(args.model) >= 2048:
         options.enable_cpu_mem_arena = False
         options.enable_mem_pattern = False

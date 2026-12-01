@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageOps
 
 from glow import cutout_glow
+from image_limits import check_source_size
 from mask_tools import apply_mask_tools, validate_strokes
 from material import validate_material_regions
 
@@ -51,11 +52,14 @@ def stroke_masks(size, strokes):
 
 def read_source_image(source):
     with Image.open(source, formats=("PNG", "JPEG", "WEBP")) as opened:
-        if opened.width * opened.height > 24_000_000:
-            raise ValueError("图片不能超过 2400 万像素")
-        if max(opened.size) > 8192:
-            raise ValueError("图片单边不能超过 8192 像素")
-        return ImageOps.exif_transpose(opened).convert("RGBA")
+        check_source_size(opened.size)
+        # exif_transpose copies even an upright frame. Avoid a full-size
+        # intermediate for the usual upright PNG/JPEG/WebP upload.
+        opened.load()
+        if opened.getexif().get(274, 1) == 1:
+            return opened.convert("RGBA")
+        oriented = ImageOps.exif_transpose(opened)
+        return oriented if oriented.mode == "RGBA" else oriented.convert("RGBA")
 
 
 def process_image(source, strokes=(), model=None, mode="glow", regions=None, *, report=None,

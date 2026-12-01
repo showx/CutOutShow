@@ -1,7 +1,9 @@
 import http.client
 import io
 import json
+import tempfile
 import threading
+import time
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -9,7 +11,10 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from preview import PREVIEW_MODULES, Preview
+from accounts import AccountStore
+from preview import PREVIEW_MODULES, Preview, UpscaleProgress
+from preview_queue import JobQueue
+from upscale import RealEsrganUpscaler
 
 
 class QuietPreview(Preview):
@@ -24,8 +29,18 @@ def png(image):
 
 
 class SamPreviewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = cls.enterClassContext(tempfile.TemporaryDirectory())
+        cls.accounts = AccountStore(Path(directory) / "accounts.sqlite3")
+        _, token = cls.accounts.register("preview-test", "test-password")
+        cls.cookie = f"cutout_session={token}"
+
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), QuietPreview)
+        self.server.accounts = self.accounts
+        self.server.job_queue = JobQueue(min_free_mb=0)
+        self.server.cpu_threads = 1
         self.server.model = self.server.portrait_model = self.server.sam_image = None
         self.engine = self.server.sam_engine = Mock()
         self.mask = Image.new("L", (8, 6))
@@ -43,7 +58,7 @@ class SamPreviewTests(unittest.TestCase):
         connection = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         try:
             connection.request("GET" if data is None else "POST", path, data,
-                               {"Content-Type": mime, **(headers or {})})
+                               {"Content-Type": mime, "Cookie": self.cookie, **(headers or {})})
             response = connection.getresponse()
             return response.status, response.read()
         finally:
@@ -66,9 +81,95 @@ class SamPreviewTests(unittest.TestCase):
     def test_standalone_frontend_modules_are_served(self):
         for route in PREVIEW_MODULES:
             with self.subTest(route=route):
-                status, source = self.request(route)
+                status, source = self.request(route, headers={"Cookie": ""})
                 self.assertEqual(status, 200)
                 self.assertIn(b"export ", source)
+
+    def test_upscale_returns_png_and_respects_exif_orientation(self):
+        self.assertFalse(json.loads(self.request("/config")[1])["upscale"])
+        self.assertEqual(self.request("/upscale/4", png(self.source))[0], 503)
+        self.server.upscalers = {"quality": RealEsrganUpscaler("test.onnx")}
+        self.server.upscalers["quality"]._predict = lambda tile: tile.resize((tile.width * 4, tile.height * 4))
+        self.assertTrue(json.loads(self.request("/config")[1])["upscale"])
+        jpeg = io.BytesIO()
+        orientation = Image.Exif()
+        orientation[274] = 6
+        self.source.convert("RGB").save(jpeg, "JPEG", exif=orientation)
+        for scale in (2, 4, 8):
+            status, data = self.request(f"/upscale/{scale}", jpeg.getvalue())
+            self.assertEqual(status, 200, data)
+            with Image.open(io.BytesIO(data)) as image:
+                self.assertEqual(image.format, "PNG")
+                self.assertEqual(image.size, (self.source.height * scale, self.source.width * scale))
+
+    def test_invalid_upscale_requests_do_not_run_model(self):
+        engine = RealEsrganUpscaler("test.onnx")
+        self.server.upscalers = {"quality": engine}
+        engine._predict = Mock()
+        data = png(self.source)
+        self.assertEqual(self.request("/upscale/8", png(Image.new("L", (800, 800))))[0], 400)
+        self.assertEqual(self.request("/upscale/4", b"invalid image")[0], 400)
+        self.assertEqual(self.request("/upscale/4", data, mime="text/plain")[0], 415)
+        self.assertEqual(self.request("/upscale/4", data, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.request("/upscale/16", data)[0], 400)
+        engine._predict.assert_not_called()
+
+    def test_active_upscale_can_be_polled_and_is_removed_when_finished(self):
+        token = "a" * 32
+        route = "/upscale/progress/" + token
+        entered = threading.Event()
+        resume = threading.Event()
+        def infer(source, scale, *, on_progress):
+            on_progress(0, 3)
+            on_progress(1, 3)
+            entered.set()
+            if not resume.wait(5):
+                raise RuntimeError("test timed out")
+            on_progress(3, 3)
+            return source.resize((source.width * scale, source.height * scale))
+        fast, quality = Mock(), Mock()
+        fast.upscale.side_effect = infer
+        self.server.upscalers = {"fast": fast, "quality": quality}
+        headers = {"X-Upscale-Model": "fast", "X-Upscale-Job": token}
+        data = png(self.source)
+        self.assertEqual(self.request(route)[0], 404)
+        job_result = []
+        worker = threading.Thread(target=lambda: job_result.append(self.request("/upscale/2", data, headers=headers)))
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(3))
+            status, body = self.request(route)
+            self.assertEqual(status, 200)
+            state = json.loads(body)
+            self.assertEqual((state["stage"], state["completed"], state["total"]), ("inference", 1, 3))
+            self.assertIsNotNone(state["remaining_seconds"])
+            self.assertEqual(self.request("/upscale/progress/" + "b" * 32)[0], 404)
+            self.assertEqual(self.request("/upscale/4", data, headers=headers)[0], 409)
+        finally:
+            resume.set()
+            worker.join(5)
+        self.assertEqual(job_result[0][0], 200)
+        with Image.open(io.BytesIO(job_result[0][1])) as image:
+            self.assertEqual(image.size, (self.source.width * 2, self.source.height * 2))
+        self.assertEqual(self.request(route)[0], 404)
+        quality.upscale.assert_not_called()
+        self.assertEqual(self.request("/upscale/4", data, headers={"X-Upscale-Model": "typo"})[0], 400)
+        self.assertEqual(self.request("/upscale/4", data, headers={"X-Upscale-Job": "!"})[0], 400)
+        self.server.upscalers = {"fast": fast}
+        self.assertEqual(self.request("/upscale/4", data, headers={"X-Upscale-Model": "quality"})[0], 503)
+
+    def test_progress_estimate_excludes_cold_start_after_second_tile(self):
+        with patch("preview.time.monotonic", side_effect=[0, 0, 12, 14, 15, 18, 19]):
+            job = UpscaleProgress("test")
+            job.update(0, 4)
+            job.update(1, 4)
+            job.update(2, 4)
+            state = job.snapshot()
+            self.assertEqual((state["elapsed_seconds"], state["remaining_seconds"]), (15, 3))
+            job.update(4, 4)
+            done = job.snapshot()
+            self.assertEqual(done["stage"], "encoding")
+            self.assertIsNone(done["remaining_seconds"])
 
     def test_general_subject_uses_the_configured_model_and_preserves_rgba(self):
         payload = b"[]\n" + png(self.source)
@@ -150,9 +251,41 @@ class SamPreviewTests(unittest.TestCase):
         self.assertEqual(suggest(other, prompts, 0)[0], 200)
         self.assertEqual(self.engine.point_predictions.call_count, 3)
 
-    def test_no_models_and_overlapping_jobs(self):
-        with Preview.slot:
-            self.assertEqual(self.request("/sam/image", png(self.source))[0], 429)
+    def test_cutout_sam_and_upscale_share_one_fifo_across_connections(self):
+        self.server.job_queue = JobQueue(max_waiting=2, min_free_mb=0)
+        engine = Mock()
+        engine.upscale.return_value = self.source
+        self.server.upscalers = {"fast": engine}
+        results = {}
+        workers = []
+        token = "c" * 32
+        def submit(name, path, data, headers=None):
+            def post():
+                results[name] = self.request(path, data, headers=headers)
+            worker = threading.Thread(target=post)
+            workers.append(worker)
+            worker.start()
+            deadline = time.monotonic() + 2
+            while self.server.job_queue.snapshot()["waiting"] != len(workers):
+                if time.monotonic() >= deadline:
+                    self.fail(f"{name} did not enter queue")
+                time.sleep(.005)
+
+        with self.server.job_queue.slot():
+            submit("sam", "/sam/image", png(self.source))
+            submit("upscale", "/upscale/4", png(self.source), {"X-Upscale-Job": token})
+            progress = json.loads(self.request("/upscale/progress/" + token)[1])
+            self.assertEqual(progress, {"stage": "queued", "position": 2})
+            self.assertEqual(self.request("/cutout/manual", b"[]\n" + png(self.source))[0], 429)
+            self.engine.encode.assert_not_called()
+            engine.upscale.assert_not_called()
+            self.assertEqual(json.loads(self.request("/config")[1])["queue"]["waiting"], 2)
+        for worker in workers:
+            worker.join(3)
+        self.assertEqual({name: result[0] for name, result in results.items()}, {"sam": 200, "upscale": 200})
+        self.assertEqual(self.request("/upscale/progress/" + token)[0], 404)
+
+    def test_no_models(self):
         self.server.sam_engine = None
         config = json.loads(self.request("/config")[1])
         self.assertFalse(config["interactive_sam"])
@@ -205,7 +338,8 @@ class SamPreviewTests(unittest.TestCase):
         status, _ = self.request("/cutout/vitmatte", b"{}\n")
         self.assertEqual(status, 503)
         self.server.vitmatte = Mock()
-        with Preview.slot:
+        self.server.job_queue = JobQueue(max_waiting=0, min_free_mb=0)
+        with self.server.job_queue.slot():
             self.assertEqual(self.request("/cutout/vitmatte", b"{}\n")[0], 429)
         self.assertEqual(self.request("/cutout/vitmatte", b"{}\n")[0], 400)
         self.assertEqual(self.request("/cutout/vitmatte", b"{}\n", headers={"Origin":"https://elsewhere.invalid"})[0], 403)

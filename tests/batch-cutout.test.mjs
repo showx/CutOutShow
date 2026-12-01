@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
+import { workspaceFetch } from '../static/workspaceFetch.js'
 
 const page = await readFile(new URL('../preview.html', import.meta.url), 'utf8')
 
@@ -18,7 +19,7 @@ function setup(t, saveHistory) {
     globalThis.document = oldDocument
     dom.window.close()
   })
-  const queue = createBatchCutout(el, saveHistory)
+  const queue = createBatchCutout(el, saveHistory, workspaceFetch)
   const type = value => el('batchWorkspace').querySelector('input[name="batchType"][value="' + value + '"]')
   return { queue, type, el }
 }

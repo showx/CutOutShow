@@ -19,6 +19,11 @@ def load_preview_defaults(model_dir):
         except (OSError, ValueError) as exc:
             print(f"无法读取本机抠图配置 {config_path}: {exc}", file=sys.stderr)
             values = {}
+        for name in ("cpu_threads", "max_waiting", "wait_timeout", "min_free_mb", "max_source_pixels", "max_output_pixels"):
+            if name in values:
+                if type(values[name]) is not int:
+                    raise ValueError(f"本机配置 {name} 需要使用整数")
+                defaults[name] = values[name]
         for name in ("model", "portrait_model", "vitmatte_python"):
             value = values.get(name)
             if not isinstance(value, str) or not value.strip():

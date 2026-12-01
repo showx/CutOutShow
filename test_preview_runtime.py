@@ -23,6 +23,15 @@ class PreviewRuntimeTests(unittest.TestCase):
     def test_no_config_keeps_portable_defaults(self):
         self.assertEqual(load_preview_defaults(self.models), {})
 
+    def test_resource_settings_preserve_zero_and_reject_invalid_types(self):
+        settings = {"cpu_threads": 2, "max_waiting": 0, "wait_timeout": 60, "min_free_mb": 0,
+                    "max_source_pixels": 1_000_000, "max_output_pixels": 4_000_000}
+        self.config.write_text(json.dumps(settings))
+        self.assertEqual(load_preview_defaults(self.models), settings)
+        self.config.write_text('{"cpu_threads": true}')
+        with self.assertRaisesRegex(ValueError, "cpu_threads"):
+            load_preview_defaults(self.models)
+
     def test_paths_are_relative_to_models_and_cli_overrides_environment(self):
         model = self.models / "general-lite.onnx"
         python = self.models / "worker python.exe"

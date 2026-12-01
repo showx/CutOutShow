@@ -1,3 +1,5 @@
+import {workspaceFetch} from './workspaceFetch.js'
+
 // Keep the original PNG bytes for compositing. A canvas round trip would
 // quantize RGB in low-alpha hair, veil and glow pixels outside the edited box.
 async function imageBytes(image, signal) {
@@ -24,7 +26,7 @@ export async function composeSamSelection({ source, base, mask, action, box, id,
     if (sourceBlob) parts.push(sourceBlob)
     if (baseBlob) parts.push(baseBlob)
     parts.push(maskBlob)
-    return fetch('/sam/composite', {
+    return workspaceFetch('/sam/composite', {
       method: 'POST', body: new Blob(parts, { type: 'application/octet-stream' }), signal,
     })
   }
