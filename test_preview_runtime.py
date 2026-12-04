@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from preview_runtime import load_preview_defaults
+from preview_runtime import external_environment, load_preview_defaults, runtime_directory
 
 
 class PreviewRuntimeTests(unittest.TestCase):
@@ -22,6 +22,18 @@ class PreviewRuntimeTests(unittest.TestCase):
 
     def test_no_config_keeps_portable_defaults(self):
         self.assertEqual(load_preview_defaults(self.models), {})
+
+    def test_frozen_service_keeps_data_beside_installed_executable(self):
+        executable = self.models.parent / "backend" / "cutoutshow-server"
+        with patch("sys.frozen", True, create=True), patch("sys.executable", str(executable)):
+            self.assertEqual(runtime_directory(), executable.parent.resolve())
+
+    def test_external_linux_tools_use_original_library_path(self):
+        with patch("sys.frozen", True, create=True), patch("sys.platform", "linux"):
+            with patch.dict("os.environ", {"LD_LIBRARY_PATH": "/bundle"}, clear=True):
+                self.assertNotIn("LD_LIBRARY_PATH", external_environment())
+            with patch.dict("os.environ", {"LD_LIBRARY_PATH": "/bundle", "LD_LIBRARY_PATH_ORIG": "/host"}):
+                self.assertEqual(external_environment()["LD_LIBRARY_PATH"], "/host")
 
     def test_resource_settings_preserve_zero_and_reject_invalid_types(self):
         settings = {"cpu_threads": 2, "max_waiting": 0, "wait_timeout": 60, "min_free_mb": 0,

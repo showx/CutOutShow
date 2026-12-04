@@ -1,7 +1,6 @@
 """Local ViTMatte-S refinement using a kept-alive, optionally separate Python runtime."""
 import argparse
 import json
-import os
 from pathlib import Path
 import queue
 import shutil
@@ -18,6 +17,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_cpu
 from material import validate_material_regions
+from preview_runtime import external_environment
 
 
 def _weights_complete(model_dir):
@@ -40,8 +40,8 @@ def _weights_complete(model_dir):
 
 
 def _offline_env():
-    return dict(os.environ, PYTHONIOENCODING="utf-8", HF_HUB_OFFLINE="1", HF_HUB_DISABLE_PROGRESS_BARS="1",
-                TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
+    return external_environment(PYTHONIOENCODING="utf-8", HF_HUB_OFFLINE="1", HF_HUB_DISABLE_PROGRESS_BARS="1",
+                                TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
 
 
 def vitmatte_available(python, model_dir):
@@ -219,7 +219,8 @@ class ViTMatteWorker:
         if self._proc is not None and self._proc.poll() is None:
             return
         self._stop()
-        command = [self.python, "-B", "-u", str(Path(__file__).resolve()), "--worker", self.model_dir,
+        script = Path(__file__).resolve().with_name("vitmatte_refine.py")
+        command = [self.python, "-B", "-u", str(script), "--worker", self.model_dir,
                    "--cpu-threads", str(model_cpu.cpu_threads)]
         proc = subprocess.Popen(command,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

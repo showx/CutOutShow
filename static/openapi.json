@@ -1,0 +1,672 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "CutOutShow 开放 API",
+    "version": "1.0.0",
+    "description": "面向服务端集成。管理员可按抠图、高清放大、盖章为每个密钥授权。上传时请发送 Content-Length（文件或请求体的字节数），服务要求固定长度的请求体。请求与工作台共用处理队列及已安装的模型。"
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "bearerKey": []
+    }
+  ],
+  "paths": {
+    "/cutout": {
+      "post": {
+        "summary": "抠图并返回透明 PNG",
+        "tags": [
+          "抠图"
+        ],
+        "operationId": "cutoutImage",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "description": "auto 为自动精修。subject、portrait、modnet 需要安装对应模型。manual 保留原图透明度。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "manual",
+                "glow",
+                "emission",
+                "subject",
+                "portrait",
+                "modnet"
+              ],
+              "default": "auto"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Image"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Png"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/upscale/{scale}": {
+      "post": {
+        "summary": "高清放大",
+        "tags": [
+          "高清放大"
+        ],
+        "operationId": "upscaleImage",
+        "parameters": [
+          {
+            "name": "scale",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                2,
+                4,
+                8
+              ]
+            }
+          },
+          {
+            "name": "X-Upscale-Model",
+            "in": "header",
+            "description": "默认优先选择已安装的 quality，其次选择 fast。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fast",
+                "quality"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Image"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Png"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/stamp/styles": {
+      "get": {
+        "summary": "获取章面、字体及文字墨效",
+        "tags": [
+          "盖章"
+        ],
+        "operationId": "listStampStyles",
+        "responses": {
+          "200": {
+            "description": "当前实例可用的 ID 及名称",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/uyghur-draft": {
+      "post": {
+        "summary": "生成可编辑的维文公司名草稿",
+        "tags": [
+          "盖章"
+        ],
+        "operationId": "generateUyghurDraft",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "company": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 48
+                  }
+                },
+                "required": [
+                  "company"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "维文草稿，盖章前请核对",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "uyghur": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "uyghur"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/stamp/preview": {
+      "post": {
+        "summary": "生成章面预览",
+        "tags": [
+          "盖章"
+        ],
+        "operationId": "previewStamp",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Company"
+          },
+          {
+            "$ref": "#/components/parameters/Style"
+          },
+          {
+            "$ref": "#/components/parameters/Font"
+          },
+          {
+            "$ref": "#/components/parameters/Effect"
+          },
+          {
+            "$ref": "#/components/parameters/Uyghur"
+          },
+          {
+            "$ref": "#/components/parameters/Serial"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Png"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/stamp/pages": {
+      "post": {
+        "summary": "预览 Word 分页及可盖章位置",
+        "tags": [
+          "盖章"
+        ],
+        "operationId": "previewDocumentPages",
+        "requestBody": {
+          "required": true,
+          "description": "原始 .docx 文件，最大 32 MiB。",
+          "content": {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "每页大小、可定位状态和预览图",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Page"
+                      }
+                    }
+                  },
+                  "required": [
+                    "pages"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/stamp/document": {
+      "post": {
+        "summary": "在 Word 文档上盖章并导出",
+        "tags": [
+          "盖章"
+        ],
+        "operationId": "stampDocument",
+        "description": "单枚盖章使用 .docx 原始请求体和 company 查询参数，默认输出 docx。多枚盖章使用 application/octet-stream，请求体由一行 UTF-8 JSON（例如 {\"stamps\":[{\"company\":\"示例公司\",\"page\":1,\"x\":0.5,\"y\":0.8}]}）、一个换行符 LF 和原始 .docx 字节组成。位置取章心相对于页面的比例，页码从 1 起。多枚模式最多 100 枚，默认输出 jpg，章面参数写在各印章对象内。两种模式均限制文档最大 32 MiB。",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "原 Word 文件名。成功导出的文件将保存到密钥所属账号的历史记录。",
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "default": "文档.docx"
+            }
+          },
+          {
+            "name": "company",
+            "in": "query",
+            "required": false,
+            "description": "原始 .docx 模式必填。",
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 48
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Style"
+          },
+          {
+            "$ref": "#/components/parameters/Font"
+          },
+          {
+            "$ref": "#/components/parameters/Effect"
+          },
+          {
+            "$ref": "#/components/parameters/Uyghur"
+          },
+          {
+            "$ref": "#/components/parameters/Serial"
+          },
+          {
+            "name": "angle",
+            "in": "query",
+            "required": false,
+            "description": "章面旋转角度（度）。",
+            "schema": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "与 x、y 同时提供表示手动定位，省略三项时自动匹配落款。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "x",
+            "in": "query",
+            "required": false,
+            "description": "章心在页面上的相对位置。",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          {
+            "name": "y",
+            "in": "query",
+            "required": false,
+            "description": "章心在页面上的相对位置。",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "导出格式。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "jpg",
+                "png",
+                "pdf",
+                "docx"
+              ]
+            }
+          },
+          {
+            "name": "quality",
+            "in": "query",
+            "required": false,
+            "description": "导出质量。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "high",
+                "standard",
+                "compact"
+              ],
+              "default": "high"
+            }
+          },
+          {
+            "name": "max_kb",
+            "in": "query",
+            "required": false,
+            "description": "导出大小上限（每 KB 为 1024 字节）。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 98304
+            }
+          },
+          {
+            "name": "limit_scope",
+            "in": "query",
+            "required": false,
+            "description": "page 限制每页图片，file 限制整个文件。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "page",
+                "file"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "盖章成品，多页图片输出 ZIP。",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "在 Authorization 请求头中使用管理员生成的密钥。"
+      }
+    },
+    "parameters": {
+      "Company": {
+        "name": "company",
+        "in": "query",
+        "required": true,
+        "description": "公司全称",
+        "schema": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        }
+      },
+      "Style": {
+        "name": "style",
+        "in": "query",
+        "required": false,
+        "description": "章面样式，可用项见 /stamp/styles。",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "horgos",
+            "alternate"
+          ],
+          "default": "auto"
+        }
+      },
+      "Font": {
+        "name": "font",
+        "in": "query",
+        "required": false,
+        "description": "字体 ID，可用项见 /stamp/styles。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Effect": {
+        "name": "effect",
+        "in": "query",
+        "required": false,
+        "description": "文字墨效 ID，可用项见 /stamp/styles。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Uyghur": {
+        "name": "uyghur",
+        "in": "query",
+        "required": false,
+        "description": "双语圆章使用的维文公司名。",
+        "schema": {
+          "type": "string",
+          "maxLength": 96
+        }
+      },
+      "Serial": {
+        "name": "serial",
+        "in": "query",
+        "required": false,
+        "description": "双语圆章或斑驳圆章的编号。",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]{1,18}$"
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "CatalogEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ]
+      },
+      "Catalog": {
+        "type": "object",
+        "properties": {
+          "default": {
+            "type": "string"
+          },
+          "styles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            }
+          },
+          "fonts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            }
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            }
+          }
+        },
+        "required": [
+          "default",
+          "styles",
+          "fonts",
+          "effects"
+        ]
+      },
+      "Page": {
+        "type": "object",
+        "properties": {
+          "widthMm": {
+            "type": "number"
+          },
+          "heightMm": {
+            "type": "number"
+          },
+          "canPlace": {
+            "type": "boolean"
+          },
+          "image": {
+            "type": "string",
+            "description": "PNG data URL"
+          }
+        },
+        "required": [
+          "widthMm",
+          "heightMm",
+          "canPlace",
+          "image"
+        ]
+      }
+    },
+    "requestBodies": {
+      "Image": {
+        "description": "原始 PNG、JPEG 或 WebP 文件，最大 32 MiB。",
+        "required": true,
+        "content": {
+          "application/octet-stream": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "400 请求无效，401 接口关闭或密钥无效，403 缺少所需授权，415 文件类型错误，429 队列已满，503 模型或服务不可用。错误说明按 Content-Type 读取。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Png": {
+        "description": "处理后的 PNG 图片",
+        "content": {
+          "image/png": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      }
+    }
+  }
+}

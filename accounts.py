@@ -2,6 +2,8 @@
 
 import hashlib
 import hmac
+import json
+import os
 import re
 import secrets
 import sqlite3
@@ -11,12 +13,27 @@ import unicodedata
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from pagination import PAGE_SIZE, clamp_page
+from preview_runtime import runtime_directory
+
 
 SESSION_SECONDS = 30 * 24 * 60 * 60
 PASSWORD_ROUNDS = 600_000
 LOGIN_WINDOW_SECONDS = 5 * 60
 MAX_LOGIN_ATTEMPTS = 8
+SECTION_LABELS = {
+    "single": "单张抠图",
+    "batch": "批量抠图",
+    "upscale": "高清放大",
+    "stamp": "自动盖章",
+    "history": "历史记录",
+}
 _TOKEN = re.compile(r"[0-9a-f]{64}")
+_UNSPECIFIED = object()
+
+
+def default_database_path():
+    return Path(os.environ.get("CUTOUT_HISTORY_DB") or runtime_directory() / "data" / "history.sqlite3")
 
 
 class AccountError(ValueError):
@@ -47,6 +64,24 @@ def _token_digest(token):
     return None
 
 
+def _section_grants(permissions):
+    if not isinstance(permissions, list) or any(
+        not isinstance(section, str) or section not in SECTION_LABELS for section in permissions
+    ):
+        raise AccountError(400, "请选择有效的栏目权限。")
+    return [section for section in SECTION_LABELS if section in permissions]
+
+
+def _public_user(row):
+    user = {key: row[key] for key in ("id", "username", "role")}
+    # NULL on a non-admin row identifies an account from the public-registration version.
+    if row["role"] == "admin" or row["permissions"] is None:
+        user["permissions"] = list(SECTION_LABELS)
+    else:
+        user["permissions"] = json.loads(row["permissions"])
+    return user
+
+
 class AccountStore:
     def __init__(self, path):
         self.path = Path(path)
@@ -62,7 +97,9 @@ class AccountStore:
                     name_key TEXT NOT NULL UNIQUE,
                     salt BLOB NOT NULL,
                     rounds INTEGER NOT NULL,
-                    password_hash BLOB NOT NULL
+                    password_hash BLOB NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+                    permissions TEXT
                 );
                 CREATE TABLE IF NOT EXISTS account_sessions (
                     token_hash BLOB PRIMARY KEY,
@@ -77,6 +114,19 @@ class AccountStore:
                 );
                 CREATE INDEX IF NOT EXISTS account_limits_expiry ON account_login_limits(expires_at);
             """)
+            # Serialize the legacy schema check with other starting processes.
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(account_users)")}
+            if "role" not in columns:
+                db.execute("""ALTER TABLE account_users ADD COLUMN role TEXT NOT NULL
+                              DEFAULT 'user' CHECK (role IN ('user', 'admin'))""")
+            if "permissions" not in columns:
+                db.execute("ALTER TABLE account_users ADD COLUMN permissions TEXT")
+                # In the backend-only version, only an authenticated admin could create
+                # users. Earlier public registrations therefore precede the first admin.
+                db.execute("""UPDATE account_users SET permissions = ?
+                              WHERE role = 'user' AND id > (SELECT MIN(id) FROM account_users WHERE role = 'admin')""",
+                           (json.dumps(list(SECTION_LABELS)),))
 
     @contextmanager
     def _database(self):
@@ -89,35 +139,85 @@ class AccountStore:
     @contextmanager
     def _hash_slot(self):
         if not self._workers.acquire(blocking=False):
-            raise AccountError(429, "同时登录或注册的人数较多，请稍后重试。")
+            raise AccountError(429, "账号服务正忙，请稍后重试。")
         try:
             yield
         finally:
             self._workers.release()
 
     @staticmethod
-    def _new_session(db, user_id, username):
+    def _new_session(db, user_id):
         now = int(time.time())
         token = secrets.token_hex(32)
         db.execute("DELETE FROM account_sessions WHERE expires_at <= ?", (now,))
         db.execute("INSERT INTO account_sessions(token_hash, user_id, expires_at) VALUES (?, ?, ?)",
                    (_token_digest(token), user_id, now + SESSION_SECONDS))
-        return {"id": user_id, "username": username}, token
+        user = db.execute("SELECT id, username, role, permissions FROM account_users WHERE id = ?", (user_id,)).fetchone()
+        return _public_user(user), token
 
-    def register(self, username, password):
+    def create_user(self, username, password, permissions=_UNSPECIFIED):
+        grants = [] if permissions is _UNSPECIFIED else _section_grants(permissions)
+        return self._create_account(username, password, "user", grants)
+
+    def create_first_admin(self, username, password):
+        return self._create_account(username, password, "admin", list(SECTION_LABELS))
+
+    def _create_account(self, username, password, role, grants):
         username, name_key, encoded = _credentials(username, password)
         salt = secrets.token_bytes(16)
         with self._hash_slot():
             digest = hashlib.pbkdf2_hmac("sha256", encoded, salt, PASSWORD_ROUNDS)
         with self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if role == "admin" and db.execute("SELECT 1 FROM account_users WHERE role = 'admin' LIMIT 1").fetchone():
+                raise AccountError(409, "管理员账号已初始化。")
             cursor = db.execute("""
-                INSERT INTO account_users(username, name_key, salt, rounds, password_hash) VALUES (?, ?, ?, ?, ?)
+                INSERT INTO account_users(username, name_key, salt, rounds, password_hash, role, permissions)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name_key) DO NOTHING
-            """, (username, name_key, salt, PASSWORD_ROUNDS, digest))
+            """, (username, name_key, salt, PASSWORD_ROUNDS, digest, role, json.dumps(grants)))
             if not cursor.rowcount:
                 raise AccountError(409, "这个用户名已被使用。")
             db.execute("DELETE FROM account_login_limits WHERE name_key = ?", (name_key,))
-            return self._new_session(db, cursor.lastrowid, username)
+            return {"id": cursor.lastrowid, "username": username, "role": role, "permissions": grants}
+
+    def list_users(self):
+        with self._database() as db:
+            return [_public_user(row) for row in db.execute("""
+                SELECT id, username, role, permissions FROM account_users
+                WHERE role = 'admin' OR permissions IS NOT NULL ORDER BY id DESC
+            """)]
+
+    def list_user_page(self, page):
+        with self._database() as db:
+            db.execute("BEGIN")
+            counts = db.execute("""
+                SELECT COUNT(*) AS total,
+                       COUNT(CASE WHEN role = 'admin' THEN 1 END) AS managerCount,
+                       COUNT(CASE WHEN role != 'admin' AND permissions = '[]' THEN 1 END) AS unassignedCount
+                FROM account_users WHERE role = 'admin' OR permissions IS NOT NULL
+            """).fetchone()
+            page = clamp_page(page, counts["total"])
+            users = db.execute("""
+                SELECT id, username, role, permissions FROM account_users
+                WHERE role = 'admin' OR permissions IS NOT NULL ORDER BY id DESC LIMIT ? OFFSET ?
+            """, (PAGE_SIZE, (page - 1) * PAGE_SIZE))
+            return {**counts, "page": page, "pageSize": PAGE_SIZE, "users": [_public_user(row) for row in users]}
+
+    def update_permissions(self, user_id, permissions):
+        if type(user_id) is not int or not 0 < user_id < 2**63:
+            raise AccountError(400, "后台账号编号无效。")
+        grants = _section_grants(permissions)
+        with self._database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            user = db.execute("SELECT id, username, role, permissions FROM account_users WHERE id = ?",
+                              (user_id,)).fetchone()
+            if user and user["role"] == "admin":
+                raise AccountError(403, "管理员拥有全部栏目权限。")
+            if not user or user["permissions"] is None:
+                raise AccountError(404, "后台账号不存在。")
+            db.execute("UPDATE account_users SET permissions = ? WHERE id = ?", (json.dumps(grants), user_id))
+            return {"id": user_id, "username": user["username"], "role": user["role"], "permissions": grants}
 
     def _begin_attempt(self, name_key):
         now = int(time.time())
@@ -142,7 +242,7 @@ class AccountStore:
                 raise AccountError(401, "用户名或密码不正确。")
         with self._database() as db:
             db.execute("DELETE FROM account_login_limits WHERE name_key = ?", (name_key,))
-            return self._new_session(db, stored["id"], stored["username"])
+            return self._new_session(db, stored["id"])
 
     def resolve(self, raw_token):
         digest = _token_digest(raw_token)
@@ -150,10 +250,11 @@ class AccountStore:
             return None
         with self._database() as db:
             user = db.execute("""
-                SELECT u.id, u.username FROM account_sessions s JOIN account_users u ON u.id = s.user_id
+                SELECT u.id, u.username, u.role, u.permissions FROM account_sessions s
+                JOIN account_users u ON u.id = s.user_id
                 WHERE s.token_hash = ? AND s.expires_at > ?
             """, (digest, int(time.time()))).fetchone()
-            return dict(user) if user else None
+            return _public_user(user) if user else None
 
     def logout(self, raw_token):
         digest = _token_digest(raw_token)

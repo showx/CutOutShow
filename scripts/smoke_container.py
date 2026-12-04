@@ -15,7 +15,7 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True).strip()
 
 
-def check_service(base):
+def check_service(base, container):
     browser = build_opener(HTTPCookieProcessor(CookieJar()))
     deadline = time.monotonic() + 30
     while True:
@@ -35,12 +35,27 @@ def check_service(base):
         with error:
             assert error.code == 401, error.code
 
+    def post(path, fields):
+        request = Request(base + path, data=json.dumps(fields).encode(),
+                          headers={"Content-Type": "application/json"})
+        with browser.open(request, timeout=15) as response:
+            return json.load(response)
+
+    admin = {"username": "container-admin", "password": secrets.token_urlsafe(24)}
+    subprocess.run(["docker", "exec", "-i", container, "python", "init_admin.py",
+                    admin["username"], "--password-stdin"],
+                   input=(admin["password"] + "\n").encode(), check=True)
+    administrator = post("/account/login", admin)["user"]
+    assert administrator["role"] == "admin", administrator
+    for path, mime in [("/admin", "text/html"), ("/admin.css", "text/css"),
+                       ("/admin.js", "text/javascript"), ("/accountSession.js", "text/javascript")]:
+        with browser.open(base + path, timeout=3) as asset:
+            assert asset.headers.get_content_type() == mime and asset.read(), path
     credentials = {"username": "container-smoke", "password": secrets.token_urlsafe(24)}
-    registration = Request(base + "/account/register", data=json.dumps(credentials).encode(),
-                           headers={"Content-Type": "application/json"})
-    with browser.open(registration, timeout=15) as response:
-        user = json.load(response)["user"]
-        assert user["username"] == credentials["username"]
+    created = post("/admin/accounts", {**credentials, "permissions": ["single"]})["user"]
+    post("/account/logout", {})
+    user = post("/account/login", credentials)["user"]
+    assert created == user and user["role"] == "user", user
 
     browser.addheaders.append(("X-Account-Id", str(user["id"])))
     with browser.open(base + "/config", timeout=3) as response:
@@ -69,7 +84,7 @@ def main():
                        "--cpu-threads", "8", "--min-free-mb", "64")
     try:
         docker("start", container)
-        check_service(f"http://127.0.0.1:{port}")
+        check_service(f"http://127.0.0.1:{port}", container)
         remaining = int(docker("exec", container, "python", "-c",
                                "from preview_queue import available_memory_mb; print(available_memory_mb())"))
         assert 0 < remaining < 512, f"Available memory {remaining} MiB exceeds the container budget"

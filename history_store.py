@@ -1,4 +1,4 @@
-"""Persistent image history scoped to individual accounts."""
+"""Persistent workbench results scoped to individual accounts."""
 
 import hashlib
 import json
@@ -12,11 +12,16 @@ from uuid import UUID
 
 from PIL import Image
 
+from pagination import PAGE_SIZE, clamp_page
+
 
 MAX_METADATA_BYTES = 16 << 10
 # A 36-megapixel RGBA result may exceed the 32 MiB source upload limit.
 MAX_PNG_BYTES = 160 << 20
 CHUNK_SIZE = 256 << 10
+# Early cutout records have no kind field.
+KIND_PREDICATES = {kind: f"COALESCE(json_extract(metadata, '$.kind'), 'cutout') = '{kind}'"
+                   for kind in ("cutout", "upscale", "stamp")}
 
 
 class HistoryConflict(ValueError):
@@ -70,33 +75,96 @@ class HistoryStore:
                     digest BLOB,
                     created_at INTEGER,
                     metadata TEXT,
-                    png BLOB
+                    png BLOB,
+                    content_type TEXT NOT NULL DEFAULT 'image/png'
                 )
             """)
+            if "content_type" not in {row[1] for row in db.execute("PRAGMA table_info(workspace_history)")}:
+                db.execute("ALTER TABLE workspace_history ADD COLUMN content_type TEXT NOT NULL DEFAULT 'image/png'")
             db.execute("""CREATE INDEX IF NOT EXISTS history_by_owner_date
                           ON workspace_history(owner_id, created_at DESC, id DESC) WHERE metadata IS NOT NULL""")
+            db.execute("""CREATE INDEX IF NOT EXISTS history_by_date
+                          ON workspace_history(created_at DESC, id DESC, owner_id)
+                          WHERE owner_id > 0 AND metadata IS NOT NULL""")
+            # Index ordinary columns so incremental BLOB writes remain supported by SQLite.
+            for kind, kind_predicate in KIND_PREDICATES.items():
+                predicate = f"metadata IS NOT NULL AND {kind_predicate}"
+                db.execute(f"""CREATE INDEX IF NOT EXISTS history_{kind}_by_owner_date
+                               ON workspace_history(owner_id, created_at DESC, id DESC) WHERE {predicate}""")
+                db.execute(f"""CREATE INDEX IF NOT EXISTS history_{kind}_by_date
+                               ON workspace_history(created_at DESC, id DESC, owner_id)
+                               WHERE owner_id > 0 AND {predicate}""")
 
     def _connect(self):
         return sqlite3.connect(self.path, timeout=30)
 
-    def list(self, owner_id):
-        with closing(self._connect()) as db:
-            rows = db.execute("""SELECT id, created_at, metadata FROM workspace_history
-                                 WHERE owner_id=? AND metadata IS NOT NULL
-                                 ORDER BY created_at DESC, id DESC""", (owner_id,))
-            return [dict(json.loads(metadata), id=row_id, createdAt=created) for row_id, created, metadata in rows]
+    def save_stamp(self, owner_id, record, content):
+        """Archive the exact output of a successful server-side export."""
+        created = time.time_ns() // 1_000_000
+        with closing(self._connect()) as db, db:
+            row_id = db.execute("""INSERT INTO workspace_history (owner_id, created_at, metadata, content_type, png)
+                                   VALUES (?, ?, ?, ?, zeroblob(?))""",
+                                (owner_id, created, json.dumps(record), record["contentType"], len(content))).lastrowid
+            with db.blobopen("workspace_history", "png", row_id) as blob:
+                blob.write(content)
 
-    @contextmanager
-    def open_image(self, row_id, owner_id):
+    def list(self, owner_id, *, all_accounts=False):
+        return self.list_page(owner_id, all_accounts=all_accounts)["items"]
+
+    def list_page(self, owner_id, *, page=1, kind="all", all_accounts=False):
+        if kind != "all" and kind not in KIND_PREDICATES:
+            raise ValueError("历史记录类型无效")
+        source = "FROM workspace_history h "
+        if all_accounts:
+            source += "JOIN account_users u ON u.id = h.owner_id WHERE h.owner_id > 0"
+            params = []
+            username_column = "u.username"
+        else:
+            source += "WHERE h.owner_id = ?"
+            params = [owner_id]
+            username_column = "NULL"
+        source += " AND h.metadata IS NOT NULL"
+        if kind != "all":
+            source += " AND " + KIND_PREDICATES[kind]
         with closing(self._connect()) as db:
             db.execute("BEGIN")
-            row = db.execute("SELECT id FROM workspace_history WHERE id=? AND owner_id=? AND metadata IS NOT NULL",
-                             (row_id, owner_id)).fetchone()
-            if not row:
+            total = db.execute(f"SELECT COUNT(*) {source}", params).fetchone()[0]
+            page = clamp_page(page, total)
+            rows = db.execute(f"""SELECT h.id, h.created_at, h.metadata, h.owner_id, {username_column}
+                                  {source} ORDER BY h.created_at DESC, h.id DESC LIMIT ? OFFSET ?""",
+                              [*params, PAGE_SIZE, (page - 1) * PAGE_SIZE])
+            records = []
+            for row_id, created, metadata, account_id, username in rows:
+                record = dict(json.loads(metadata), id=row_id, createdAt=created, ownerId=account_id)
+                if username is not None:
+                    record["ownerName"] = username
+                records.append(record)
+            return {"items": records, "page": page, "pageSize": PAGE_SIZE, "total": total}
+
+    @contextmanager
+    def open_result(self, row_id, owner_id, *, stamp, all_accounts=False):
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            if all_accounts:
+                row = db.execute("""
+                    SELECT h.metadata, h.content_type FROM workspace_history h
+                    JOIN account_users u ON u.id = h.owner_id
+                    WHERE h.id=? AND h.owner_id > 0 AND h.metadata IS NOT NULL
+                """, (row_id,)).fetchone()
+            else:
+                row = db.execute("""SELECT metadata, content_type FROM workspace_history
+                                    WHERE id=? AND owner_id=? AND metadata IS NOT NULL""",
+                                 (row_id, owner_id)).fetchone()
+            if row is None or (json.loads(row[0]).get("kind") == "stamp") != stamp:
                 yield None
                 return
             with db.blobopen("workspace_history", "png", row_id, readonly=True) as blob:
-                yield blob
+                yield row[1], blob
+
+    @contextmanager
+    def open_image(self, row_id, owner_id):
+        with self.open_result(row_id, owner_id, stamp=False) as result:
+            yield result[1] if result is not None else None
 
     def remove(self, row_id, owner_id):
         with closing(self._connect()) as db, db:

@@ -6,6 +6,24 @@ import sys
 from pathlib import Path
 
 
+def runtime_directory():
+    """Keep mutable data and model weights beside the installed executable."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def external_environment(**overrides):
+    """Run system programs against their own libraries outside a frozen app."""
+    env = dict(os.environ, **overrides)
+    if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+        if "LD_LIBRARY_PATH_ORIG" in env:
+            env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
 def load_preview_defaults(model_dir):
     """Return argparse defaults; explicit command-line options still win."""
     model_dir = Path(model_dir)

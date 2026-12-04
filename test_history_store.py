@@ -1,11 +1,12 @@
 import http.client
 import io
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from PIL import Image
 
 from accounts import AccountStore
 from history_store import HistoryStore
+from pagination import PAGE_SIZE
 from preview import Preview
 
 
@@ -46,7 +48,9 @@ class HistoryTests(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.path = Path(directory) / "history.sqlite3"
         self.png = make_png((123, 45, 67, 80))
-        user, token = AccountStore(self.path).register("designer", "test-password")
+        store = AccountStore(self.path)
+        store.create_user("designer", "test-password", ["history"])
+        user, token = store.login("designer", "test-password")
         self.headers = {"Cookie": f"cutout_session={token}", "X-Account-Id": str(user["id"])}
 
     def request(self, address, method, path, body=None, headers=None):
@@ -67,6 +71,51 @@ class HistoryTests(unittest.TestCase):
         status, _, body = self.request(address, "GET", "/history")
         self.assertEqual(status, 200, body)
         return json.loads(body)
+
+    def test_paged_history_scopes_and_filters_before_limiting(self):
+        accounts = AccountStore(self.path)
+        owner = int(self.headers["X-Account-Id"])
+        admin = accounts.create_first_admin("manager", "test-password")["id"]
+        _, token = accounts.login("manager", "test-password")
+        admin_headers = {"Cookie": f"cutout_session={token}", "X-Account-Id": str(admin)}
+        with running_service(self.path) as address:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                def insert(account, metadata):
+                    return db.execute("""INSERT INTO workspace_history(owner_id, created_at, metadata)
+                                         VALUES (?, 1000, ?)""",
+                                      (account, json.dumps(metadata) if metadata is not None else None)).lastrowid
+                # All records tie on creation time. The oldest cutout predates the kind field.
+                oldest = insert(owner, {"name": "legacy.png"})
+                cutouts = [oldest]
+                for i in range(PAGE_SIZE):
+                    cutouts.append(insert(owner, {"name": f"{i}.png", "kind": "cutout"}))
+                    insert(owner, {"name": f"{i}-2x.png", "kind": "upscale"})
+                admin_cutout = insert(admin, {"name": "admin.png", "kind": "cutout"})
+                insert(0, {"name": "unassigned.png"})
+                insert(owner, None)
+
+            def get_page(query, headers=None):
+                status, _, body = self.request(address, "GET", "/history?" + query, headers=headers)
+                self.assertEqual(status, 200, body)
+                return json.loads(body)
+
+            first = get_page("kind=cutout&page=1")
+            self.assertEqual((first["total"], first["pageSize"], first["page"]), (PAGE_SIZE + 1, PAGE_SIZE, 1))
+            self.assertEqual([r["id"] for r in first["items"]], cutouts[:0:-1])
+            second = get_page("kind=cutout&page=99")
+            self.assertEqual((second["page"], [r["id"] for r in second["items"]]), (2, [oldest]))
+            admin_page = get_page("kind=cutout&page=1", admin_headers)
+            self.assertEqual(admin_page["total"], PAGE_SIZE + 2)
+            self.assertEqual(admin_page["items"][0]["id"], admin_cutout)
+            self.assertEqual(admin_page["items"][1]["ownerName"], "designer")
+            self.assertEqual(get_page("kind=stamp&page=99"),
+                             {"items": [], "page": 1, "pageSize": PAGE_SIZE, "total": 0})
+            self.assertEqual(len(self.records(address)), PAGE_SIZE)
+            self.assertEqual(self.request(address, "DELETE", f"/history/{oldest}")[0], 204)
+            after_delete = get_page("kind=cutout&page=2")
+            self.assertEqual((after_delete["page"], after_delete["total"]), (1, PAGE_SIZE))
+            for query in ("page=0", "page=-1", "page=x", "page=1&page=2", "kind=unknown"):
+                self.assertEqual(self.request(address, "GET", "/history?" + query)[0], 400, query)
 
     def test_results_remain_available_to_a_new_service_on_the_same_database(self):
         upscale = {"kind": "upscale", "name": "商品.v2.png", "downloadName": "商品.v2-2x.png",

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>后台管理 · CutOutShow</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='3' fill='%23284bef'/%3E%3Cpath transform='translate(4 4)' fill='white' d='M3 3h18l-5 5H8v8h8l5 5H3zM14 10h7l-7 7z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="studio" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 3h18l-5 5H8v8h8l5 5H3zM14 10h7l-7 7z"/></symbol>
+    <symbol id="members" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20v-1.5A5.5 5.5 0 0 1 8 13h2a5.5 5.5 0 0 1 5.5 5.5V20M16 5a3.2 3.2 0 0 1 0 6m1 2.5a5 5 0 0 1 4 5V20"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="9" r="5"/><path d="m12 12 8 8 2-2-2-2 1-1-3-3-1 1-2-2"/><circle cx="7" cy="8" r=".8"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 4-4.5 7.5-8 9-3.5-1.5-8-5-8-9V6z"/><path d="m8.5 11.5 2.5 2.5 4.5-5"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  </defs></svg>
+  <aside class="rail">
+    <div class="brand"><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#studio"/></svg></span><div><strong>CutOutShow</strong><span>管理后台</span></div></div>
+    <nav class="navigation" aria-label="后台导航">
+      <a href="#accounts" id="accountsLink"><svg class="icon" aria-hidden="true"><use href="#members"/></svg>账号管理</a>
+      <a href="#api" id="apiLink"><svg class="icon" aria-hidden="true"><use href="#key"/></svg>开放 API</a>
+    </nav>
+    <div class="rail-footer">
+      <a class="back-link" href="/"><svg class="icon" aria-hidden="true"><use href="#back"/></svg>返回工作台</a>
+      <div class="identity" id="identity" hidden>
+        <span class="identity-icon"><svg class="icon" aria-hidden="true"><use href="#shield"/></svg></span>
+        <div><bdi id="currentName"></bdi><small>管理员</small></div>
+      </div>
+    </div>
+  </aside>
+  <main>
+    <div class="content">
+      <p id="sessionStatus" role="status">正在确认管理员身份…</p>
+      <noscript>请启用 JavaScript 后使用后台管理。</noscript>
+      <button type="button" id="sessionRetry" hidden>重新连接</button>
+      <div id="adminContent" hidden>
+        <div id="accountViews">
+          <header class="page-heading">
+            <div><h1 id="accountHeading" tabindex="-1">账号管理</h1><p id="accountIntro">查看工作台成员，管理各账号的栏目访问权限。</p></div>
+            <a class="primary button" href="#create" id="createLink"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>创建账号</a>
+            <a class="button" href="#accounts" id="listLink" hidden><svg class="icon" aria-hidden="true"><use href="#back"/></svg>账号列表</a>
+          </header>
+          <p id="adminListStatus" role="status"></p>
+          <button type="button" id="adminListRetry" hidden>重新加载</button>
+          <section id="accountDirectory" aria-label="账号概览与列表">
+            <dl class="stats">
+              <div><dt><span class="stat-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#members"/></svg></span>账号总数</dt><dd id="adminAccountCount">—</dd></div>
+              <div><dt><span class="stat-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#shield"/></svg></span>管理员</dt><dd id="adminManagerCount">—</dd></div>
+              <div><dt><span class="stat-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#clock"/></svg></span>待分配权限</dt><dd id="adminUnassignedCount">—</dd></div>
+            </dl>
+            <section class="panel" aria-labelledby="directoryTitle">
+              <header class="panel-head"><h2 id="directoryTitle">账号列表</h2></header>
+              <div class="list-labels" aria-hidden="true"><span>账号 / 角色</span><span>栏目权限</span><span>操作</span></div>
+              <ul id="adminAccountList" aria-labelledby="directoryTitle"></ul>
+              <nav id="adminAccountPager" class="admin-pagination" aria-label="账号列表分页" hidden>
+                <button type="button" id="adminAccountPrev">上一页</button>
+                <span id="adminAccountPage" aria-live="polite"></span>
+                <button type="button" id="adminAccountNext">下一页</button>
+              </nav>
+            </section>
+          </section>
+          <section id="createView" hidden aria-label="创建后台账号">
+            <form id="adminAccountForm" class="panel" method="post">
+              <fieldset id="adminAccountFields" aria-label="新账号设置" disabled>
+                <div class="form-section">
+                  <div><h2>账号信息</h2><p>成员将使用这组凭据登录工作台。</p></div>
+                  <div class="fields">
+                    <label for="adminUsername">用户名</label>
+                    <input id="adminUsername" name="username" required autocomplete="off" autocapitalize="none" spellcheck="false" dir="auto" aria-describedby="adminUsernameHint">
+                    <small id="adminUsernameHint">2–32 个字符，可使用中文、字母、数字、下划线和短横线。</small>
+                    <label for="adminPassword">密码</label>
+                    <input id="adminPassword" name="password" type="password" required autocomplete="new-password" aria-describedby="adminPasswordHint">
+                    <small id="adminPasswordHint">8–128 个字符。</small>
+                  </div>
+                </div>
+                <div class="form-section">
+                  <div><h2 id="permissionTitle">栏目权限</h2><p>勾选成员可以使用的栏目，也可以创建后再分配。</p></div>
+                  <fieldset aria-labelledby="permissionTitle"><div id="adminCreatePermissions" class="admin-permission-choices"></div></fieldset>
+                </div>
+                <div class="form-actions"><a href="#accounts" class="button">取消</a><button type="submit" class="primary">创建账号</button></div>
+              </fieldset>
+              <p id="adminCreateError" role="alert"></p>
+              <p id="adminCreateStatus" role="status"></p>
+            </form>
+          </section>
+        </div>
+        <section id="apiView" hidden aria-labelledby="apiHeading">
+          <header class="page-heading"><div><h1 id="apiHeading" tabindex="-1">开放 API</h1><p>配置外部应用的访问权限，管理调用密钥。</p></div></header>
+          <p id="apiAdminStatus" role="status"></p>
+          <button type="button" id="apiAdminRetry" hidden>重新加载</button>
+          <fieldset id="apiAdminControls" hidden disabled aria-label="开放 API 配置与密钥">
+            <form id="apiSettingsForm" class="panel settings-panel" method="post">
+              <div><h2>服务配置</h2><label class="service-switch"><input type="checkbox" id="apiEnabled">允许外部应用使用密钥访问开放 API</label></div>
+              <button type="submit">保存配置</button>
+            </form>
+            <div class="api-grid">
+              <section class="panel" aria-labelledby="apiKeyTitle">
+                <header class="panel-head"><h2 id="apiKeyTitle">应用密钥</h2></header>
+                <div class="panel-body">
+                  <form id="apiKeyForm" class="fields" method="post">
+                    <label for="apiKeyName">应用名称</label>
+                    <input id="apiKeyName" required maxlength="64" autocomplete="off" placeholder="例如：合同系统">
+                    <fieldset class="api-scopes"><legend>允许调用的功能</legend>
+                      <label><input type="checkbox" name="scope" value="cutout">抠图</label>
+                      <label><input type="checkbox" name="scope" value="upscale">高清放大</label>
+                      <label><input type="checkbox" name="scope" value="stamp">盖章（含维吾尔文草稿）</label>
+                    </fieldset>
+                    <button class="primary" type="submit">生成密钥</button>
+                  </form>
+                  <div id="apiNewKey" hidden>
+                    <label for="apiKeyValue">新密钥仅显示一次，请复制并妥善保存。</label>
+                    <div class="api-input-action"><input id="apiKeyValue" readonly spellcheck="false" autocomplete="off"><button type="button" id="apiCopyKey">复制</button></div>
+                    <button type="button" id="apiHideKey">已保存，隐藏密钥</button>
+                  </div>
+                  <h3 class="keys-heading">有效密钥</h3>
+                  <ul id="apiKeyList" aria-label="有效密钥"></ul>
+                  <nav id="apiKeyPager" class="admin-pagination" aria-label="密钥列表分页" hidden>
+                    <button type="button" id="apiKeyPrev">上一页</button>
+                    <span id="apiKeyPage" aria-live="polite"></span>
+                    <button type="button" id="apiKeyNext">下一页</button>
+                  </nav>
+                  <p id="apiNoKeys">尚未生成调用密钥。</p>
+                </div>
+              </section>
+              <section class="panel" aria-labelledby="apiRoutesTitle">
+                <header class="panel-head"><h2 id="apiRoutesTitle">接口参考</h2><a href="/api/v1/openapi.json" target="_blank" rel="noopener">接口文档 ↗</a></header>
+                <div class="panel-body"><p class="auth-hint">请求头 <code>Authorization: Bearer &lt;密钥&gt;</code></p>
+                <dl class="api-route-list">
+                  <dt>抠图</dt><dd>POST /api/v1/cutout</dd>
+                  <dt>高清放大</dt><dd>POST /api/v1/upscale/{scale}</dd>
+                  <dt>印章样式</dt><dd>GET /api/v1/stamp/styles</dd>
+                  <dt>印章预览</dt><dd>POST /api/v1/stamp/preview</dd>
+                  <dt>Word 分页预览</dt><dd>POST /api/v1/stamp/pages</dd>
+                  <dt>文档盖章</dt><dd>POST /api/v1/stamp/document</dd>
+                  <dt>维吾尔文草稿</dt><dd>POST /api/v1/uyghur-draft</dd>
+                </dl></div>
+              </section>
+            </div>
+          </fieldset>
+        </section>
+      </div>
+    </div>
+  </main>
+  <template id="adminPermissionEditor">
+    <li>
+      <details>
+        <summary class="member-row">
+          <span class="member-identity"><span class="member-initial" aria-hidden="true"></span><span><bdi></bdi><span class="member-role"></span></span></span>
+          <span class="member-permissions"></span><span class="member-action">调整权限</span>
+        </summary>
+        <form class="permission-editor" method="post">
+          <fieldset><legend>栏目权限</legend><div class="admin-permission-choices"></div><button type="submit" class="primary">保存权限</button></fieldset>
+          <p class="admin-edit-error" role="alert"></p>
+        </form>
+      </details>
+      <p class="admin-edit-status" role="status"></p>
+    </li>
+  </template>
+</body>
+</html>

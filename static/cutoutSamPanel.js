@@ -293,7 +293,7 @@ export function createSamPanel({state, display, commit, apply = commit, compose,
     candidate = null
     cancel({restore:false})
     apply({...record,title:'EfficientSAM ' + selectionName() + '结果'})
-    message('已应用。可继续' + selectionName() + '，或下载透明 PNG。')
+    message('已应用。可继续' + selectionName() + '，或导出 PNG。')
     sync()
   }
   el('samUndo').onclick = async () => {

@@ -1,0 +1,49 @@
+# 复制为 project.conf 后，在本地填写 SSH 服务器地址和 API 域名。
+PROJECT_NAME="cutoutshow"
+
+SERVER_HOST=""
+SERVER_USER="root"
+API_DOMAIN=""
+
+# CutOutShow 自行提供首页与静态资源，使用后端发布脚本打包。
+BACKEND_PORT="8765"
+BACKEND_DIR="backend"
+BACKEND_LANGUAGE="python"
+PYTHON_ENTRY="../preview.py"
+# 此路径指向 Linux 构建环境中的 Python 3.11 虚拟环境。
+PYTHON_BIN="../.venv/bin/python"
+PYINSTALLER_ARGS=(
+    --add-data '../preview.html:.'
+    --add-data '../admin.html:.'
+    --add-data '../preview.css:.'
+    --add-data '../static/account.js:static'
+    --add-data '../static/accountSession.js:static'
+    --add-data '../static/admin.css:static'
+    --add-data '../static/admin.js:static'
+    --add-data '../static/adminAccounts.js:static'
+    --add-data '../static/cutoutExport.js:static'
+    --add-data '../static/cutoutInspection.js:static'
+    --add-data '../static/cutoutPen.js:static'
+    --add-data '../static/cutoutSam.js:static'
+    --add-data '../static/cutoutSamPanel.js:static'
+    --add-data '../static/history.js:static'
+    --add-data '../static/imageViewport.js:static'
+    --add-data '../static/openApiAdmin.js:static'
+    --add-data '../static/openapi.json:static'
+    --add-data '../static/stamp.js:static'
+    --add-data '../static/studio-poster.webp:static'
+    --add-data '../static/upscale.js:static'
+    --add-data '../static/workbench.js:static'
+    --add-data '../static/workspaceFetch.js:static'
+    --add-data '../seal_gimp_batch.py:.'
+    # ViTMatte uses a separate Python environment to run this worker.
+    --add-data '../vitmatte_refine.py:.'
+    --add-data '../preview_runtime.py:.'
+    --add-data '../model_cpu.py:.'
+    --add-data '../linux_cgroups.py:.'
+    --add-data '../material.py:.'
+    --collect-data pypinyin
+    --collect-submodules fontTools.ttLib.tables
+    --exclude-module torch
+    --exclude-module transformers
+)

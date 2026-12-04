@@ -1,6 +1,7 @@
 import http.client
 import io
 import json
+import re
 import tempfile
 import threading
 import time
@@ -8,6 +9,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.parse import urljoin
 
 from PIL import Image
 
@@ -33,8 +35,12 @@ class SamPreviewTests(unittest.TestCase):
     def setUpClass(cls):
         directory = cls.enterClassContext(tempfile.TemporaryDirectory())
         cls.accounts = AccountStore(Path(directory) / "accounts.sqlite3")
-        _, token = cls.accounts.register("preview-test", "test-password")
+        cls.accounts.create_user("preview-test", "test-password", ["single", "upscale"])
+        _, token = cls.accounts.login("preview-test", "test-password")
         cls.cookie = f"cutout_session={token}"
+        cls.accounts.create_user("other-preview", "test-password", ["single", "upscale"])
+        _, other_token = cls.accounts.login("other-preview", "test-password")
+        cls.other_cookie = f"cutout_session={other_token}"
 
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), QuietPreview)
@@ -69,21 +75,25 @@ class SamPreviewTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return json.loads(body)["id"]
 
-    def suggest(self, image_id):
-        return self.request("/sam/box", json.dumps({"id": image_id, "box": self.box}), "application/json")
+    def suggest(self, image_id, headers=None):
+        return self.request("/sam/box", json.dumps({"id": image_id, "box": self.box}), "application/json", headers)
 
-    def composite(self, image_id):
+    def composite(self, image_id, headers=None):
         mask = png(self.mask)
         header = {"id": image_id, "base": "source", "box": self.box, "action": "remove",
                   "sourceBytes": 0, "baseBytes": 0, "maskBytes": len(mask)}
-        return self.request("/sam/composite", json.dumps(header).encode() + b"\n" + mask)
+        return self.request("/sam/composite", json.dumps(header).encode() + b"\n" + mask, headers=headers)
 
     def test_standalone_frontend_modules_are_served(self):
-        for route in PREVIEW_MODULES:
+        static = Path(__file__).with_name("static")
+        for route, filename in PREVIEW_MODULES.items():
             with self.subTest(route=route):
                 status, source = self.request(route, headers={"Cookie": ""})
                 self.assertEqual(status, 200)
-                self.assertIn(b"export ", source)
+                self.assertEqual(source, (static / filename).read_bytes())
+                imports = re.findall(r"""(?:\bfrom\s+|\bimport\s*\(?\s*)["']([^"']+\.js)["']""", source.decode())
+                for dependency in imports:
+                    self.assertIn(urljoin(route, dependency), PREVIEW_MODULES)
 
     def test_upscale_returns_png_and_respects_exif_orientation(self):
         self.assertFalse(json.loads(self.request("/config")[1])["upscale"])
@@ -138,6 +148,7 @@ class SamPreviewTests(unittest.TestCase):
         worker.start()
         try:
             self.assertTrue(entered.wait(3))
+            self.assertEqual(self.request(route, headers={"Cookie": self.other_cookie})[0], 404)
             status, body = self.request(route)
             self.assertEqual(status, 200)
             state = json.loads(body)
@@ -212,6 +223,15 @@ class SamPreviewTests(unittest.TestCase):
         self.assertEqual(self.suggest(key)[0], 410)
         self.assertEqual(self.composite(key)[0], 410)
 
+    def test_cached_sources_belong_to_the_account_that_uploaded_them(self):
+        key = self.upload(self.source)
+        headers = {"Cookie": self.other_cookie}
+        self.assertEqual(self.suggest(key, headers)[0], 410)
+        self.assertEqual(self.composite(key, headers)[0], 410)
+        status, body = self.request("/sam/image", png(self.source), headers=headers)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(json.loads(body)["id"], key)
+
     def test_rejected_or_failed_upload_preserves_last_image(self):
         key = self.upload(self.source)
         wide = png(Image.new("L", (8193, 1)))
@@ -276,6 +296,7 @@ class SamPreviewTests(unittest.TestCase):
             submit("upscale", "/upscale/4", png(self.source), {"X-Upscale-Job": token})
             progress = json.loads(self.request("/upscale/progress/" + token)[1])
             self.assertEqual(progress, {"stage": "queued", "position": 2})
+            self.assertEqual(self.request("/upscale/progress/" + token, headers={"Cookie": self.other_cookie})[0], 404)
             self.assertEqual(self.request("/cutout/manual", b"[]\n" + png(self.source))[0], 429)
             self.engine.encode.assert_not_called()
             engine.upscale.assert_not_called()

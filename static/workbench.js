@@ -1,13 +1,27 @@
 import {createImageViewport} from '/image-viewport.js'
 import {createSamPanel} from '/cutout-sam-panel.js'
 import {composeSamSelection} from '/cutout-sam.js'
-import {createCutoutHistory} from '/history.js'
+import {createCutoutHistory, createHistoryView} from '/history.js'
 import {workspaceFetch} from '/workspaceFetch.js'
+import {cutoutExportColor, resetCutoutExport, exportCutoutBlob, downloadCutout} from './cutoutExport.js'
 
 export function startWorkbench(user) {
   const el = id => document.getElementById(id)
-  const cutoutHistory = createCutoutHistory(user)
-  el('save').addEventListener('click', e => { if (el('controls').disabled || choosing) e.preventDefault() })
+  const navButtons = [...el('workspaceSwitch').querySelectorAll('[data-workspace]')]
+  const allowed = new Set()
+  for (const button of navButtons) {
+    const section = button.dataset.workspace
+    button.hidden = !(user.role === 'admin' || user.permissions?.includes(section))
+    if (!button.hidden) allowed.add(section)
+  }
+  el('workspaceSwitch').hidden = allowed.size === 0
+  el('noWorkspaces').hidden = allowed.size > 0
+  if (!allowed.size) return
+  const cutoutHistory = allowed.has('history') ? createCutoutHistory(user) : null
+  const historyView = cutoutHistory && createHistoryView(el, cutoutHistory, user)
+  el('stampHistoryLink').hidden = el('upscaleHistoryLink').hidden = !cutoutHistory
+  el('file').multiple = allowed.has('batch')
+  let stamp
   const canvas = el('source'), ctx = canvas.getContext('2d')
   let image, file, strokes = [], drawing = null, sourceURL, committed = null, sourceTransparent = null, revision = 0
   let refinement = null, comparingRefinement = false
@@ -18,8 +32,22 @@ export function startWorkbench(user) {
   let materialActive = false, tracing = null, choosing = false, lastTool = 'off'
   let flattenPenPath
   let upscale
-  let configReady = false
   let maxSourcePixels = 24_000_000
+  el('save').addEventListener('click', async event => {
+    if (el('controls').disabled || choosing || !committed) {
+      event.preventDefault()
+      return
+    }
+    const color = cutoutExportColor(el, 'single')
+    if (!color) return
+    event.preventDefault()
+    const record = committed
+    try {
+      await downloadCutout(event.currentTarget, record.blob, color)
+    } catch {
+      if (committed === record) el('status').textContent = '无法生成所选底色的 PNG，请重试。'
+    }
+  })
   const sam = createSamPanel({
     state:() => ({source:image,file,result:committed,transparent:sourceTransparent,
       locked:choosing || !!draft.length || !!drawing}),
@@ -180,7 +208,7 @@ export function startWorkbench(user) {
     setMaterialActive(false)
   }
   function setSingleDisabled(disabled) {
-    el('controls').disabled = el('singleActions').disabled = disabled
+    el('controls').disabled = el('singleActions').disabled = disabled || !allowed.has('single')
   }
   async function configureUpscale(config) {
     if (!('upscale' in config)) {
@@ -189,7 +217,7 @@ export function startWorkbench(user) {
     }
     try {
       const {createUpscaleWorkspace} = await import('/upscale.js')
-      upscale = createUpscaleWorkspace(el, buildBatchZip, saveHistory)
+      upscale = createUpscaleWorkspace(el, buildBatchZip, cutoutHistory ? saveHistory : undefined)
       upscale.configure(config)
     } catch {
       el('upscaleNotice').textContent = '高清放大未能加载，请刷新后重试。'
@@ -201,7 +229,22 @@ export function startWorkbench(user) {
       if (!response.ok) throw Error()
       const config = await response.json()
       if (config.max_source_pixels > 0) maxSourcePixels = config.max_source_pixels
-      void configureUpscale(config)
+      if (allowed.has('upscale')) void configureUpscale(config)
+      portraitFamily = config.portrait_model_family || '本地模型'
+      if (allowed.has('batch')) {
+        el('batchModnet').disabled = !config.modnet
+        if (!config.modnet) el('batchModnetInfo').textContent = '本机未配置 MODNet 快速人像模型'
+        el('batchPortrait').disabled = !config.portrait_model
+        el('batchPortraitInfo').textContent = config.portrait_model
+          ? portraitFamily + ' · 从复杂背景中提取主体' : '本机未配置主体抠图模型'
+        batchStudio = createBatchCutout(el, cutoutHistory ? saveHistory : undefined, workspaceFetch, {
+          getColor: () => cutoutExportColor(el, 'batch'),
+          resetColor: () => resetCutoutExport(el, 'batch'),
+          exportCutoutBlob, downloadCutout,
+        })
+        el('batchNotice').textContent = ''
+      }
+      if (!allowed.has('single')) return
       guidanceAvailable = !!config.model
       for (const [name, available] of [['subject', config.model], ['modnet', config.modnet], ['vitmatte', config.vitmatte]]) {
         const option = el(name+'Option')
@@ -212,14 +255,8 @@ export function startWorkbench(user) {
       if (!config.interactive_sam) el('samOption').textContent = 'EfficientSAM · 智能框选（未配置）'
       el('samPointOption').disabled = !config.interactive_sam_points
       if (!config.interactive_sam_points) el('samPointOption').textContent = 'EfficientSAM · 点选对象（未启用）'
-      portraitFamily = config.portrait_model_family || '本地模型'
       el('portraitOption').disabled = !config.portrait_model
       el('portraitOption').textContent = config.portrait_model ? portraitFamily + ' · 主体抠图' : '主体抠图（未配置）'
-      el('batchModnet').disabled = !config.modnet
-      if (!config.modnet) el('batchModnetInfo').textContent = '本机未配置 MODNet 快速人像模型'
-      el('batchPortrait').disabled = !config.portrait_model
-      el('batchPortraitInfo').textContent = config.portrait_model
-        ? portraitFamily + ' · 从复杂背景中提取主体' : '本机未配置主体抠图模型'
       const models = [config.portrait_model && portraitFamily, config.interactive_sam && 'EfficientSAM',
         config.modnet && 'MODNet', config.vitmatte && 'ViTMatte-S', config.upscale && '高清放大'].filter(Boolean)
       const status = el('runtimeStatus')
@@ -229,9 +266,7 @@ export function startWorkbench(user) {
         status.dataset.state = 'ready'
       }
       showMode(preferredMode)
-      configReady = true
       setSingleDisabled(false)
-      if (location.hash === '#batch') openBatch()
     } catch {
       if (el('runtimeStatus')) {
         el('runtimeStatus').textContent = '连接失败'
@@ -239,9 +274,10 @@ export function startWorkbench(user) {
       }
       el('modeHint').textContent = '无法读取本地服务配置，请确认服务已启动后刷新页面。'
       el('upscaleNotice').textContent = el('modeHint').textContent
+      el('batchNotice').textContent = el('modeHint').textContent
     }
   }
-  loadConfig()
+  if (allowed.has('single') || allowed.has('batch') || allowed.has('upscale')) void loadConfig()
   for (const button of document.querySelectorAll('[data-cutout-mode]')) {
     button.addEventListener('click', () => {
       el('mode').value = button.dataset.cutoutMode
@@ -366,9 +402,10 @@ export function startWorkbench(user) {
     syncRefineControls()
   }
   async function saveHistory(entry) {
+    if (!cutoutHistory) return
     try {
       await cutoutHistory.save(entry)
-      if (!el('historyWorkspace').hidden) void loadHistory(selectedHistoryId)
+      historyView.refresh()
       return true
     } catch (error) {
       const warning = el('historySaveWarning')
@@ -440,7 +477,7 @@ export function startWorkbench(user) {
     const base = committed && {blob:committed.blob, title:committed.title, report:committed.report}
     sam.reset()
     commitNewResult({...record, title:'ViTMatte-S 精修结果', refined:true, before:base})
-    el('status').textContent = '精修已应用，可以下载原尺寸透明 PNG。'
+    el('status').textContent = '精修已应用，可以导出原尺寸 PNG。'
   }
   el('refineDiscard').onclick = () => {
     discardRefinement(true)
@@ -645,6 +682,7 @@ export function startWorkbench(user) {
       if (Math.max(candidate.naturalWidth, candidate.naturalHeight) > 8192) throw Error('图片单边不能超过 8192 像素')
       discardRefinement(false)
       setCommitted(null, false)
+      resetCutoutExport(el, 'single')
       sourceTransparent = null
       if (sourceURL) URL.revokeObjectURL(sourceURL)
       sourceURL = url; file = next; image = candidate; strokes = []; drawing = null
@@ -850,144 +888,52 @@ export function startWorkbench(user) {
   }
   el('undo').onclick = () => { if (!drawing) { strokes.pop(); clearResult(); paint() } }
   let batchStudio
-  let historyRevision = 0, historyPreviewURL, selectedHistoryId
-  const historyDate = new Intl.DateTimeFormat('zh-CN', {year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'})
-  function clearHistoryPreview() {
-    el('historyDownload').hidden = true
-    el('historyDownload').removeAttribute('href')
-    el('historyImage').hidden = true
-    el('historyImage').removeAttribute('src')
-    if (historyPreviewURL) URL.revokeObjectURL(historyPreviewURL)
-    historyPreviewURL = undefined
-  }
-  async function previewHistory(entry, button) {
-    const token = ++historyRevision
-    selectedHistoryId = entry.id
-    const list = el('historyList')
-    list.querySelector('[aria-current]')?.removeAttribute('aria-current')
-    button.setAttribute('aria-current', 'true')
-    clearHistoryPreview()
-    el('historyName').textContent = entry.name
-    el('historyInfo').textContent = entry.kind === 'upscale'
-      ? entry.width + ' × ' + entry.height + ' → ' + entry.outputWidth + ' × ' + entry.outputHeight + ' px · 用时 ' + entry.duration
-      : ''
-    el('historyPreviewStatus').textContent = '正在读取结果…'
-    const remove = el('historyDelete')
-    remove.disabled = false
-    remove.onclick = async () => {
-      if (!confirm('删除“' + entry.name + '”的这条历史记录？')) return
-      remove.disabled = true
-      try {
-        await cutoutHistory.remove(entry.id)
-        if (!el('historyWorkspace').hidden) await loadHistory()
-      } catch (error) {
-        if (token !== historyRevision) return
-        remove.disabled = false
-        el('historyStatus').textContent = error.status === 409 ? '账号已变化，请刷新工作台。' : '删除失败，请重试。'
-      }
-    }
-    try {
-      const blob = await cutoutHistory.getBlob(entry.id)
-      if (token !== historyRevision) return
-      if (!blob) throw Error()
-      historyPreviewURL = URL.createObjectURL(blob)
-      const image = el('historyImage'), link = el('historyDownload')
-      image.src = link.href = historyPreviewURL
-      link.download = entry.downloadName || (entry.name.replace(/\.[^.]+$/, '') || '图片') + '-抠图.png'
-      link.hidden = false
-      await image.decode()
-      if (token !== historyRevision) return
-      image.hidden = false
-      el('historyPreviewStatus').textContent = ''
-    } catch (error) {
-      if (token === historyRevision) el('historyPreviewStatus').textContent = error.status === 409
-        ? '账号已变化，请刷新工作台。' : '无法预览这条记录，可重新选择后重试。'
-    }
-  }
-  async function loadHistory(preferredId) {
-    const token = ++historyRevision
-    clearHistoryPreview()
-    el('historyRetry').hidden = el('historyContent').hidden = true
-    el('historyList').replaceChildren()
-    el('historyStatus').textContent = '正在读取历史记录…'
-    try {
-      const filter = el('historyFilter').value
-      const all = await cutoutHistory.list()
-      const entries = all.filter(entry => filter === 'all' || (entry.kind || 'cutout') === filter)
-      if (token !== historyRevision) return
-      if (!entries.length) {
-        selectedHistoryId = undefined
-        const label = filter === 'all' ? '图片处理' : filter === 'upscale' ? '高清放大' : '抠图'
-        el('historyStatus').textContent = '还没有' + label + '记录。新完成的结果会自动出现在这里。'
-        return
-      }
-      const rows = document.createDocumentFragment()
-      for (const entry of entries) {
-        const row = document.createElement('li'), button = document.createElement('button')
-        const name = document.createElement('strong'), meta = document.createElement('small')
-        name.textContent = name.title = entry.name
-        const operation = entry.kind === 'upscale'
-          ? '高清放大 · ' + entry.scale + '× · ' + (entry.model === 'fast' ? '轻量快速' : '精细')
-          : (entry.batch ? '批量抠图' : '单张抠图') + ' · ' + entry.mode
-        meta.textContent = operation + ' · ' + historyDate.format(entry.createdAt)
-        button.type = 'button'
-        button.append(name, meta)
-        button.onclick = () => previewHistory(entry, button)
-        row.append(button)
-        rows.append(row)
-      }
-      el('historyList').append(rows)
-      el('historyContent').hidden = false
-      el('historyStatus').textContent = '共 ' + entries.length + ' 条记录'
-      const index = Math.max(0, entries.findIndex(entry => entry.id === preferredId))
-      await previewHistory(entries[index], el('historyList').children[index].querySelector('button'))
-    } catch (error) {
-      if (token !== historyRevision) return
-      if (error.status === 409) {
-        el('historyStatus').textContent = '账号已变化，请刷新工作台后查看历史。'
-        return
-      }
-      el('historyStatus').textContent = '无法读取本机历史库，请确认图片工作台服务正在运行后重试。'
-      el('historyRetry').hidden = false
-    }
-  }
-  el('historyRetry').onclick = () => loadHistory()
   el('historyFilter').onchange = () => showWorkspace('history')
+  async function openStampTool() {
+    try {
+      if (!stamp) {
+        const {createStampWorkspace} = await import('/stamp.js')
+        stamp ??= createStampWorkspace(el, user.id, historyView?.refresh)
+      }
+    } catch {
+      el('stampStatus').textContent = '盖章工具未能加载，请重启工作台服务并刷新页面。'
+      el('stampStatus').dataset.error = 'true'
+    }
+  }
   function showWorkspace(workspace) {
+    if (!allowed.has(workspace)) return
     if (expanded) toggleExpanded()
-    el('singleWorkspace').hidden = el('singleActions').hidden = el('importName').hidden = workspace !== 'single'
-    el('batchWorkspace').hidden = workspace !== 'batch'
-    el('upscaleWorkspace').hidden = workspace !== 'upscale'
-    el('historyWorkspace').hidden = workspace !== 'history'
-    el('openSingle').setAttribute('aria-pressed', String(workspace === 'single'))
-    el('openBatch').setAttribute('aria-pressed', String(workspace === 'batch'))
-    el('openUpscale').setAttribute('aria-pressed', String(workspace === 'upscale'))
-    el('openHistory').setAttribute('aria-pressed', String(workspace === 'history'))
-    if (workspace === 'history') void loadHistory()
-    else { ++historyRevision; clearHistoryPreview() }
+    for (const button of navButtons) {
+      const active = workspace === button.dataset.workspace
+      el(button.getAttribute('aria-controls')).hidden = !active
+      button.setAttribute('aria-pressed', String(active))
+    }
+    el('singleActions').hidden = el('importName').hidden = workspace !== 'single'
+    el('dropLabel').textContent = workspace === 'stamp' ? '松开导入 Word 文档' : '松开导入图片'
+    if (workspace === 'stamp') void openStampTool()
+    if (workspace === 'history') void historyView.load()
+    else historyView?.close()
     const url = new URL(location.href)
     if (workspace === 'history' && el('historyFilter').value !== 'all') url.hash = 'history-' + el('historyFilter').value
     else if (workspace !== 'single') url.hash = workspace
-    else if (['#batch','#history','#history-upscale','#history-cutout','#upscale'].includes(url.hash)) url.hash = ''
+    else if (['#batch','#history','#history-upscale','#history-cutout','#history-stamp','#upscale','#stamp'].includes(url.hash)) url.hash = ''
     if (url.href !== location.href) history.replaceState(history.state, '', url)
   }
   function openBatch(files = []) {
-    if (!configReady) return
-    batchStudio ??= createBatchCutout(el, saveHistory, workspaceFetch)
-    showWorkspace('batch')
-    batchStudio.add(files)
+    if (batchStudio) {
+      showWorkspace('batch')
+      batchStudio.add(files)
+    }
   }
-  el('openSingle').onclick = () => showWorkspace('single')
-  el('openBatch').onclick = () => openBatch()
-  el('openUpscale').onclick = () => showWorkspace('upscale')
-  el('openHistory').onclick = () => showWorkspace('history')
+  for (const button of navButtons) {
+    if (!button.hidden) button.onclick = () => showWorkspace(button.dataset.workspace)
+  }
   function followWorkspaceLink() {
-    const workspace = location.hash.slice(1)
-    if (['history', 'history-upscale', 'history-cutout'].includes(workspace)) {
-      el('historyFilter').value = workspace.split('-')[1] || 'all'
-      showWorkspace('history')
-    } else if (workspace === 'batch') openBatch()
-    else showWorkspace(workspace === 'upscale' ? 'upscale' : 'single')
+    const hash = location.hash.slice(1)
+    const requested = ['history-upscale', 'history-cutout', 'history-stamp'].includes(hash) ? 'history' : hash
+    const section = allowed.has(requested) ? requested : allowed.values().next().value
+    if (section === 'history') el('historyFilter').value = requested === 'history' ? hash.split('-')[1] || 'all' : 'all'
+    showWorkspace(section)
   }
   followWorkspaceLink()
   window.addEventListener('hashchange', followWorkspaceLink)
@@ -995,21 +941,27 @@ export function startWorkbench(user) {
   el('file').onchange = e => {
     const files = Array.from(e.target.files)
     e.target.value = ''
-    if (files.length > 1) openBatch(files)
+    if (files.length > 1 && allowed.has('batch')) openBatch(files)
     else choose(files[0])
   }
   function hasFiles(transfer) { return Array.from(transfer?.types ?? []).includes('Files') }
   function canImportHere() {
+    if (!el('stampWorkspace').hidden) return !!stamp && !el('stampAdd').disabled
     if (!el('upscaleWorkspace').hidden) return !!upscale && !el('upscaleAdd').disabled
-    if (!el('batchWorkspace').hidden) return configReady && !el('batchAdd').disabled
-    return !el('controls').disabled && !drawing && !tracing
+    if (!el('batchWorkspace').hidden) return !!batchStudio && !el('batchAdd').disabled
+    return allowed.has('single') && !el('controls').disabled && !drawing && !tracing
   }
   function importDropped(files) {
     if (!files?.length || !canImportHere()) return
+    if (!el('stampWorkspace').hidden) { stamp.addFiles(files); return }
     if (!el('upscaleWorkspace').hidden) { upscale.addFiles(files); return }
-    if (files.length > 1 || !el('batchWorkspace').hidden) { openBatch(Array.from(files)); return }
+    if (allowed.has('batch') && (files.length > 1 || !el('batchWorkspace').hidden)) { openBatch(Array.from(files)); return }
     const supported = [...files].find(f => /^(image\/(png|jpeg|webp))$/i.test(f.type) || (!f.type && /\.(png|jpe?g|webp)$/i.test(f.name)))
     if (!el('historyWorkspace').hidden) showWorkspace('single')
+    if (files.length > 1) {
+      el('status').textContent = '请一次导入一张图片。'
+      return
+    }
     if (supported) choose(supported)
     else el('status').textContent = '请选择 PNG、JPEG 或 WebP 图片'
   }
@@ -1106,7 +1058,7 @@ export function startWorkbench(user) {
       sam.reset()
       await commitNewResult({...record, report:info && JSON.parse(info)})
       sam.sync()
-      el('status').textContent = mode === 'subject' || mode === 'modnet' ? '已完成。可以下载透明 PNG。' : '已完成。可以下载透明 PNG，或在原图上标记需要修补的地方。'
+      el('status').textContent = mode === 'subject' || mode === 'modnet' ? '已完成。可以导出 PNG。' : '已完成。可以导出 PNG，或在原图上标记需要修补的地方。'
     } catch (err) { el('status').textContent = err.message }
     finally { setSingleDisabled(false) }
   }
